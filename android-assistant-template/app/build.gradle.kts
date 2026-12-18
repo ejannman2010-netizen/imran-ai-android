@@ -14,7 +14,7 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        buildConfigField("String", "IMRAN_BACKEND_URL", "\"https://your-imran-ai-domain.run.app\"")
+        buildConfigField("String", "IMRAN_BACKEND_URL", "\"https://imranai2.ai.studio\"")
     }
 
     buildTypes {
