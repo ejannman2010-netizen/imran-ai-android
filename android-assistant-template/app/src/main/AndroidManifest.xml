@@ -1,3 +1,4 @@
+
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
@@ -27,7 +28,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Material3.DayNight.NoActionBar">
 
-        <!-- Aktiviti Utama WebView / PWA Penuh -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -46,7 +46,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Perkhidmatan Rasmi Android Default Digital Assistant -->
         <service
             android:name=".ImranVoiceInteractionService"
             android:exported="true"
@@ -60,10 +59,20 @@
             </intent-filter>
         </service>
 
-        <!-- Perkhidmatan Sesi Pembantu Terapung -->
         <service
             android:name=".ImranVoiceInteractionSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+        <service
+            android:name=".ImranRecognitionService"
+            android:exported="true"
+            android:label="IMRAN AI Recognition"
+            android:permission="android.permission.BIND_SPEECH_RECOGNITION">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
+
     </application>
 </manifest>
