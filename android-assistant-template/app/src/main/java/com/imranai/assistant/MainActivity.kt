@@ -1,3 +1,4 @@
+
 package com.imranai.assistant
 
 import android.Manifest
@@ -16,33 +17,45 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
-/**
- * Aktiviti utama yang memuatkan aplikasi IMRAN AI penuh dan meminta kebenaran mikrofon/kamera
- * mengikut sistem keselamatan rasmi Android.
- */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
 
+    private val assistantUrl: String
+        get() {
+            val base = BuildConfig.IMRAN_BACKEND_URL.trimEnd('/')
+            val assistantMode =
+                intent?.action == Intent.ACTION_ASSIST ||
+                intent?.action == Intent.ACTION_VOICE_COMMAND
+
+            return if (assistantMode) "$base/?assistant=1" else base
+        }
+
     inner class ImranWebBridge {
+
         @JavascriptInterface
         fun setFlashlight(enable: Boolean): String =
             DeviceController.setFlashlight(this@MainActivity, enable)
 
         @JavascriptInterface
         fun openSetting(androidAction: String, label: String): String =
-            DeviceController.openSystemSetting(this@MainActivity, androidAction, label)
+            DeviceController.openSystemSetting(
+                this@MainActivity, androidAction, label
+            )
 
         @JavascriptInterface
         fun launchApp(packageName: String, label: String): String =
-            DeviceController.launchAppByPackage(this@MainActivity, packageName, label)
+            DeviceController.launchAppByPackage(
+                this@MainActivity, packageName, label
+            )
     }
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ ->
-        webView.loadUrl(BuildConfig.IMRAN_BACKEND_URL)
-    }
+    private val permissionLauncher =
+        registerForActivityResult(
+            ActivityResultContracts.RequestMultiplePermissions()
+        ) {
+            loadAssistant()
+        }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -51,40 +64,97 @@ class MainActivity : AppCompatActivity() {
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
-            settings.mediaPlaybackRequiresUserGesture = false
-            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            addJavascriptInterface(ImranWebBridge(), "ImranAndroidBridge")
+            settings.mediaPlaybackRequiresUserGesture = true
+            settings.mixedContentMode =
+                WebSettings.MIXED_CONTENT_NEVER_ALLOW
+
+            addJavascriptInterface(
+                ImranWebBridge(),
+                "ImranAndroidBridge"
+            )
+
             webViewClient = WebViewClient()
+
             webChromeClient = object : WebChromeClient() {
-                override fun onPermissionRequest(request: PermissionRequest) {
-                    request.grant(request.resources)
+
+                override fun onPermissionRequest(
+                    request: PermissionRequest
+                ) {
+                    runOnUiThread {
+                        val origin = request.origin.host ?: ""
+                        val trustedHost =
+                            origin == "imranai2.ai.studio"
+
+                        val allowedResources = request.resources.filter {
+                            when (it) {
+                                PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                    ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+
+                                PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                    ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.CAMERA
+                                    ) == PackageManager.PERMISSION_GRANTED
+
+                                else -> false
+                            }
+                        }.toTypedArray()
+
+                        if (trustedHost && allowedResources.isNotEmpty()) {
+                            request.grant(allowedResources)
+                        } else {
+                            request.deny()
+                        }
+                    }
                 }
             }
         }
+
         setContentView(webView)
 
         val needed = listOf(
             Manifest.permission.RECORD_AUDIO,
             Manifest.permission.CAMERA
         ).filter {
-            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+            ContextCompat.checkSelfPermission(
+                this,
+                it
+            ) != PackageManager.PERMISSION_GRANTED
         }
 
         if (needed.isNotEmpty()) {
             permissionLauncher.launch(needed.toTypedArray())
         } else {
-            val openAssistantMode = intent?.action == Intent.ACTION_ASSIST ||
-                intent?.action == Intent.ACTION_VOICE_COMMAND
-            val url = if (openAssistantMode) {
-                "${BuildConfig.IMRAN_BACKEND_URL}/?assistant=1"
-            } else {
-                BuildConfig.IMRAN_BACKEND_URL
-            }
-            webView.loadUrl(url)
+            loadAssistant()
         }
     }
 
+    private fun loadAssistant() {
+        if (::webView.isInitialized) {
+            webView.loadUrl(assistantUrl)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        loadAssistant()
+    }
+
     fun openDefaultAssistantSettings() {
-        startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
+        startActivity(
+            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
+        )
+    }
+
+    override fun onDestroy() {
+        if (::webView.isInitialized) {
+            webView.removeJavascriptInterface("ImranAndroidBridge")
+            webView.destroy()
+        }
+        super.onDestroy()
     }
 }
