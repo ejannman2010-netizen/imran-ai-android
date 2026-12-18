@@ -1,0 +1,6 @@
+{
+  "name": "IMRAN AI",
+  "description": "Pembantu Kecerdasan Buatan Serba Lengkap dalam Bahasa Melayu untuk perbualan multimodal, penyelidikan web, pembelajaran berpandu, memori peribadi, dan alat produktiviti harian.",
+  "requestFramePermissions": ["microphone", "camera", "display-capture"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
