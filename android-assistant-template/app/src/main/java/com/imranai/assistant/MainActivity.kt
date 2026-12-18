@@ -21,33 +21,28 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
 
-    private val assistantUrl: String
-        get() {
-            val base = BuildConfig.IMRAN_BACKEND_URL.trimEnd('/')
-            val assistantMode =
-                intent?.action == Intent.ACTION_ASSIST ||
-                intent?.action == Intent.ACTION_VOICE_COMMAND
+    private val baseUrl = BuildConfig.IMRAN_BACKEND_URL.trimEnd('/')
 
-            return if (assistantMode) "$base/?assistant=1" else base
-        }
+    private fun assistantUrl(): String {
+        val isAssistant =
+            intent?.action == Intent.ACTION_ASSIST ||
+            intent?.action == Intent.ACTION_VOICE_COMMAND
+
+        return if (isAssistant) "$baseUrl/?assistant=1" else baseUrl
+    }
 
     inner class ImranWebBridge {
-
         @JavascriptInterface
         fun setFlashlight(enable: Boolean): String =
             DeviceController.setFlashlight(this@MainActivity, enable)
 
         @JavascriptInterface
-        fun openSetting(androidAction: String, label: String): String =
-            DeviceController.openSystemSetting(
-                this@MainActivity, androidAction, label
-            )
+        fun openSetting(action: String, label: String): String =
+            DeviceController.openSystemSetting(this@MainActivity, action, label)
 
         @JavascriptInterface
         fun launchApp(packageName: String, label: String): String =
-            DeviceController.launchAppByPackage(
-                this@MainActivity, packageName, label
-            )
+            DeviceController.launchAppByPackage(this@MainActivity, packageName, label)
     }
 
     private val permissionLauncher =
@@ -73,19 +68,22 @@ class MainActivity : AppCompatActivity() {
                 "ImranAndroidBridge"
             )
 
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    url: String
+                ): Boolean {
+                    return !url.startsWith(baseUrl)
+                }
+            }
 
             webChromeClient = object : WebChromeClient() {
-
-                override fun onPermissionRequest(
-                    request: PermissionRequest
-                ) {
+                override fun onPermissionRequest(request: PermissionRequest) {
                     runOnUiThread {
-                        val origin = request.origin.host ?: ""
-                        val trustedHost =
-                            origin == "imranai2.ai.studio"
+                        val trusted =
+                            request.origin.host == "imranai2.ai.studio"
 
-                        val allowedResources = request.resources.filter {
+                        val allowed = request.resources.filter {
                             when (it) {
                                 PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
                                     ContextCompat.checkSelfPermission(
@@ -103,8 +101,8 @@ class MainActivity : AppCompatActivity() {
                             }
                         }.toTypedArray()
 
-                        if (trustedHost && allowedResources.isNotEmpty()) {
-                            request.grant(allowedResources)
+                        if (trusted && allowed.isNotEmpty()) {
+                            request.grant(allowed)
                         } else {
                             request.deny()
                         }
@@ -134,7 +132,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun loadAssistant() {
         if (::webView.isInitialized) {
-            webView.loadUrl(assistantUrl)
+            webView.loadUrl(assistantUrl())
         }
     }
 
@@ -145,9 +143,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     fun openDefaultAssistantSettings() {
-        startActivity(
-            Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
-        )
+        startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS))
     }
 
     override fun onDestroy() {
