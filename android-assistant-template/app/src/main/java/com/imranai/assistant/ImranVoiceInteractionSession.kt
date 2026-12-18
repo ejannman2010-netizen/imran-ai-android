@@ -1,10 +1,10 @@
+
 package com.imranai.assistant
 
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
@@ -37,19 +37,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-/**
- * Sesi Pembantu Terapung Rasmi IMRAN AI.
- * Menyokong:
- * - Paparan terapung di atas aplikasi lain
- * - Gelombang suara / status pendengaran
- * - Mikrofon, papan kekunci, kamera, dan buka aplikasi penuh
- * - Konteks skrin (AssistContent) & tangkapan skrin dengan kebenaran pengguna
- * - Pelaksanaan arahan peranti (lampu suluh, Bluetooth, Wi-Fi, buka aplikasi)
- */
-class ImranVoiceInteractionSession(private val serviceContext: Context) :
-    VoiceInteractionSession(serviceContext) {
+class ImranVoiceInteractionSession(
+    private val serviceContext: Context
+) : VoiceInteractionSession(serviceContext) {
 
-    private val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val sessionScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
 
@@ -59,11 +53,13 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
     private lateinit var screenContextBanner: TextView
 
     private var latestAssistContext: String = ""
-    private var latestScreenshotConsent: Bitmap? = null
+    private var screenContextEnabled = false
+
     private val history = mutableListOf<Pair<String, String>>()
 
     override fun onCreate() {
         super.onCreate()
+
         tts = TextToSpeech(serviceContext) { status ->
             if (status == TextToSpeech.SUCCESS) {
                 tts?.language = Locale("ms", "MY")
@@ -81,6 +77,7 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
         val card = LinearLayout(serviceContext).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 32, 36, 32)
+
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#0F141B"))
                 cornerRadius = 48f
@@ -95,13 +92,17 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
         }
 
         screenContextBanner = TextView(serviceContext).apply {
-            text = "Sedia mendengar arahan suara (BM / EN) atau soalan skrin."
+            text = "Sedia menerima arahan suara atau soalan."
             textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, 8, 0, 12)
         }
 
-        waveformBar = ProgressBar(serviceContext, null, android.R.attr.progressBarStyleHorizontal).apply {
+        waveformBar = ProgressBar(
+            serviceContext,
+            null,
+            android.R.attr.progressBarStyleHorizontal
+        ).apply {
             isIndeterminate = false
             max = 100
             progress = 15
@@ -126,26 +127,60 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
             setPadding(0, 12, 0, 0)
         }
 
-        val micBtn = createActionButton("Mikrofon") { startListening() }
+        val micBtn = createActionButton("Mikrofon") {
+            startListening()
+        }
+
         val kbBtn = createActionButton("Kekunci") {
             if (inputBox.visibility == View.GONE) {
                 inputBox.visibility = View.VISIBLE
                 inputBox.requestFocus()
             } else {
-                val q = inputBox.text.toString().trim()
-                if (q.isNotEmpty()) {
+                val question = inputBox.text.toString().trim()
+
+                if (question.isNotEmpty()) {
                     inputBox.setText("")
-                    sendPromptToImranApi(q)
+                    sendPromptToImranApi(question)
                 } else {
                     inputBox.visibility = View.GONE
                 }
             }
         }
-        val camBtn = createActionButton("Kamera") { launchCameraPermissionSafe() }
+
+        val camBtn = createActionButton("Kamera") {
+            launchCameraPermissionSafe()
+        }
+
+        lateinit var contextBtn: Button
+
+        contextBtn = createActionButton("Skrin: OFF") {
+            screenContextEnabled = !screenContextEnabled
+
+            contextBtn.text = if (screenContextEnabled) {
+                "Skrin: ON"
+            } else {
+                "Skrin: OFF"
+            }
+
+            screenContextBanner.text = if (screenContextEnabled) {
+                if (latestAssistContext.isNotBlank()) {
+                    "Konteks skrin dibenarkan untuk soalan seterusnya."
+                } else {
+                    "Tiada konteks skrin tersedia buat masa ini."
+                }
+            } else {
+                "Konteks skrin tidak akan dihantar kepada AI."
+            }
+        }
+
         val fullBtn = createActionButton("Buka Penuh") {
-            val intent = Intent(serviceContext, MainActivity::class.java).apply {
+            val intent = Intent(
+                serviceContext,
+                MainActivity::class.java
+            ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+
             startAssistantActivity(intent)
             hide()
         }
@@ -153,6 +188,7 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
         actionRow.addView(micBtn)
         actionRow.addView(kbBtn)
         actionRow.addView(camBtn)
+        actionRow.addView(contextBtn)
         actionRow.addView(fullBtn)
 
         card.addView(header)
@@ -169,42 +205,64 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
         )
+
         return root
     }
 
     override fun onHandleAssist(state: AssistState) {
         super.onHandleAssist(state)
+
         val content = state.assistContent
         val webUri = content?.webUri?.toString()
         val structured = content?.structuredData
-        val combined = listOfNotNull(webUri, structured)
+
+        latestAssistContext = listOfNotNull(
+            webUri,
+            structured
+        )
             .filter { it.isNotBlank() }
             .joinToString(" | ")
             .take(800)
 
-        latestAssistContext = combined
-        if (combined.isNotBlank() && ::screenContextBanner.isInitialized) {
-            screenContextBanner.text = "Konteks skrin dikesan: ${combined.take(70)}..."
+        if (::screenContextBanner.isInitialized) {
+            screenContextBanner.text =
+                if (screenContextEnabled &&
+                    latestAssistContext.isNotBlank()
+                ) {
+                    "Konteks skrin tersedia untuk soalan seterusnya."
+                } else {
+                    "Konteks skrin tidak dihantar secara automatik."
+                }
         }
     }
 
-    override fun onHandleScreenshot(screenshot: Bitmap?) {
-        // Hanya simpan rujukan jika pengguna meminta analisis skrin secara eksplisit
-        latestScreenshotConsent = screenshot
-    }
-
     private fun startListening() {
+        if (!SpeechRecognizer.isRecognitionAvailable(serviceContext)) {
+            replyView.text =
+                "Pengecaman suara tidak tersedia pada peranti ini."
+            return
+        }
+
         val hasMic = ContextCompat.checkSelfPermission(
             serviceContext,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasMic) {
-            replyView.text = "Sila berikan kebenaran mikrofon dalam Tetapan Aplikasi untuk input suara."
-            val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", serviceContext.packageName, null)
+            replyView.text =
+                "Sila berikan kebenaran mikrofon dalam Tetapan Aplikasi."
+
+            val settingsIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            ).apply {
+                data = Uri.fromParts(
+                    "package",
+                    serviceContext.packageName,
+                    null
+                )
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+
             startAssistantActivity(settingsIntent)
             return
         }
@@ -213,41 +271,78 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
         replyView.text = "Sedang mendengar suara anda..."
 
         speechRecognizer?.destroy()
-        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(serviceContext).apply {
-            setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {
-                    waveformBar.isIndeterminate = false
-                    waveformBar.progress = ((rmsdB + 2f) * 8f).toInt().coerceIn(10, 100)
-                }
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {
-                    waveformBar.isIndeterminate = true
-                }
-                override fun onError(error: Int) {
-                    waveformBar.isIndeterminate = false
-                    replyView.text = "Tidak dapat mengecam suara. Cuba bercakap semula."
-                }
-                override fun onResults(results: Bundle?) {
-                    waveformBar.isIndeterminate = false
-                    val spoken = results
-                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        ?.firstOrNull()
-                    if (!spoken.isNullOrBlank()) {
-                        sendPromptToImranApi(spoken)
+
+        speechRecognizer =
+            SpeechRecognizer.createSpeechRecognizer(serviceContext).apply {
+
+                setRecognitionListener(object : RecognitionListener {
+
+                    override fun onReadyForSpeech(params: Bundle?) {}
+
+                    override fun onBeginningOfSpeech() {}
+
+                    override fun onRmsChanged(rmsdB: Float) {
+                        waveformBar.isIndeterminate = false
+                        waveformBar.progress =
+                            ((rmsdB + 2f) * 8f)
+                                .toInt()
+                                .coerceIn(10, 100)
                     }
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
+
+                    override fun onBufferReceived(buffer: ByteArray?) {}
+
+                    override fun onEndOfSpeech() {
+                        waveformBar.isIndeterminate = true
+                    }
+
+                    override fun onError(error: Int) {
+                        waveformBar.isIndeterminate = false
+                        replyView.text =
+                            "Tidak dapat mengecam suara. Cuba semula."
+                    }
+
+                    override fun onResults(results: Bundle?) {
+                        waveformBar.isIndeterminate = false
+
+                        val spoken = results
+                            ?.getStringArrayList(
+                                SpeechRecognizer.RESULTS_RECOGNITION
+                            )
+                            ?.firstOrNull()
+
+                        if (!spoken.isNullOrBlank()) {
+                            sendPromptToImranApi(spoken)
+                        } else {
+                            replyView.text =
+                                "Tiada suara yang dapat dikenal pasti."
+                        }
+                    }
+
+                    override fun onPartialResults(
+                        partialResults: Bundle?
+                    ) {}
+
+                    override fun onEvent(
+                        eventType: Int,
+                        params: Bundle?
+                    ) {}
+                })
+            }
+
+        val recognitionIntent = Intent(
+            RecognizerIntent.ACTION_RECOGNIZE_SPEECH
+        ).apply {
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+            )
+            putExtra(
+                RecognizerIntent.EXTRA_LANGUAGE,
+                "ms-MY"
+            )
         }
 
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ms-MY")
-        }
-        speechRecognizer?.startListening(intent)
+        speechRecognizer?.startListening(recognitionIntent)
     }
 
     private fun launchCameraPermissionSafe() {
@@ -255,61 +350,113 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
             serviceContext,
             Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED
+
         if (!hasCam) {
-            replyView.text = "Kebenaran kamera diperlukan. Membuka tetapan kebenaran..."
-            val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                data = Uri.fromParts("package", serviceContext.packageName, null)
+            replyView.text =
+                "Kebenaran kamera diperlukan. Membuka tetapan..."
+
+            val settingsIntent = Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS
+            ).apply {
+                data = Uri.fromParts(
+                    "package",
+                    serviceContext.packageName,
+                    null
+                )
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+
             startAssistantActivity(settingsIntent)
             return
         }
-        val camIntent = Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).apply {
+
+        val cameraIntent = Intent(
+            MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA
+        ).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        startAssistantActivity(camIntent)
+
+        startAssistantActivity(cameraIntent)
     }
 
     private fun sendPromptToImranApi(prompt: String) {
-        // Semak arahan perkakasan / aplikasi tempatan dahulu
-        DeviceController.tryHandleLocalCommand(serviceContext, prompt)?.let { localMsg ->
-            replyView.text = localMsg
-            tts?.speak(localMsg, TextToSpeech.QUEUE_FLUSH, null, "imran_local")
+        DeviceController.tryHandleLocalCommand(
+            serviceContext,
+            prompt
+        )?.let { localMessage ->
+            replyView.text = localMessage
+
+            tts?.speak(
+                localMessage,
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "imran_local"
+            )
             return
         }
 
         replyView.text = "Memikirkan jawapan..."
+
         sessionScope.launch {
             val answer = withContext(Dispatchers.IO) {
                 callImranChatEndpoint(prompt)
             }
+
             history.add("user" to prompt)
             history.add("assistant" to answer)
+
             replyView.text = answer
-            tts?.speak(answer.take(500), TextToSpeech.QUEUE_FLUSH, null, "imran_ai")
+
+            tts?.speak(
+                answer.take(500),
+                TextToSpeech.QUEUE_FLUSH,
+                null,
+                "imran_ai"
+            )
         }
     }
 
     private fun callImranChatEndpoint(prompt: String): String {
+        var connection: HttpURLConnection? = null
+
         return try {
-            val endpoint = URL("${BuildConfig.IMRAN_BACKEND_URL}/api/chat/stream")
-            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+            val endpoint = URL(
+                "${BuildConfig.IMRAN_BACKEND_URL.trimEnd('/')}/api/chat/stream"
+            )
+
+            connection = endpoint.openConnection() as HttpURLConnection
+
+            connection.apply {
                 requestMethod = "POST"
-                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty(
+                    "Content-Type",
+                    "application/json"
+                )
+                setRequestProperty(
+                    "Accept",
+                    "text/event-stream"
+                )
                 doOutput = true
                 connectTimeout = 12000
                 readTimeout = 20000
             }
 
-            val fullPrompt = if (latestAssistContext.isNotBlank()) {
-                "$prompt\n\n[Konteks skrin aktif: $latestAssistContext]"
+            val fullPrompt = if (
+                screenContextEnabled &&
+                latestAssistContext.isNotBlank()
+            ) {
+                "$prompt\n\n[Konteks skrin yang dipilih pengguna: $latestAssistContext]"
             } else {
                 prompt
             }
 
             val historyJson = JSONArray().apply {
-                history.takeLast(6).forEach { (r, c) ->
-                    put(JSONObject().put("role", r).put("content", c))
+                history.takeLast(6).forEach { (role, content) ->
+                    put(
+                        JSONObject()
+                            .put("role", role)
+                            .put("content", content)
+                    )
                 }
             }
 
@@ -319,35 +466,65 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
                 .put("preferredLanguage", "ms")
                 .put("interactiveMode", false)
 
-            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+
+            val responseCode = connection.responseCode
+
+            if (responseCode !in 200..299) {
+                throw IllegalStateException(
+                    "Pelayan memberikan kod HTTP $responseCode"
+                )
+            }
 
             val textBuilder = StringBuilder()
-            conn.inputStream.bufferedReader().useLines { lines ->
+
+            connection.inputStream.bufferedReader().useLines { lines ->
                 lines.forEach { rawLine ->
                     val trimmed = rawLine.trim()
+
                     if (trimmed.startsWith("data:")) {
-                        val jsonStr = trimmed.removePrefix("data:").trim()
-                        if (jsonStr.isNotEmpty()) {
-                            val evt = JSONObject(jsonStr)
-                            if (evt.optString("type") == "delta") {
-                                textBuilder.append(evt.optString("text"))
+                        val jsonString =
+                            trimmed.removePrefix("data:").trim()
+
+                        if (jsonString.isNotEmpty()) {
+                            val event = JSONObject(jsonString)
+
+                            if (event.optString("type") == "delta") {
+                                textBuilder.append(
+                                    event.optString("text")
+                                )
                             }
                         }
                     }
                 }
             }
-            textBuilder.toString().ifBlank { "Maaf, tiada jawapan diterima daripada pelayan IMRAN AI." }
+
+            textBuilder.toString().ifBlank {
+                "Maaf, tiada jawapan diterima daripada pelayan IMRAN AI."
+            }
+
         } catch (e: Exception) {
             "Gagal menyambung ke pelayan IMRAN AI: ${e.message}"
+        } finally {
+            connection?.disconnect()
         }
     }
 
-    private fun createActionButton(title: String, onClick: () -> Unit): Button {
+    private fun createActionButton(
+        title: String,
+        onClick: () -> Unit
+    ): Button {
         return Button(serviceContext).apply {
             text = title
             textSize = 11f
             setTextColor(Color.WHITE)
-            setOnClickListener { onClick() }
+
+            setOnClickListener {
+                onClick()
+            }
+
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -357,10 +534,17 @@ class ImranVoiceInteractionSession(private val serviceContext: Context) :
     }
 
     override fun onDestroy() {
-        super.onDestroy()
         speechRecognizer?.destroy()
+        speechRecognizer = null
+
         tts?.shutdown()
+        tts = null
+
         sessionScope.cancel()
-        latestScreenshotConsent = null
+
+        latestAssistContext = ""
+        screenContextEnabled = false
+
+        super.onDestroy()
     }
 }
