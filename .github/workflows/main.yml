@@ -7,6 +7,9 @@ on:
       - 'android-assistant-template/**'
       - '.github/workflows/main.yml'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -35,17 +38,31 @@ jobs:
         working-directory: android-assistant-template
         run: gradle :app:assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare Downloadable APK
+      - name: Prepare Raw APK (No ZIP)
         run: |
           APK_PATH="$(find android-assistant-template/app/build/outputs/apk/debug -maxdepth 1 -type f -name '*.apk' | head -n 1)"
+          OUT_APK="android-assistant-template/app/build/outputs/apk/debug/imran-ai-assistant.apk"
           test -n "$APK_PATH"
-          cp "$APK_PATH" android-assistant-template/app/build/outputs/apk/debug/imran-ai-assistant.apk
-          ls -lh android-assistant-template/app/build/outputs/apk/debug/imran-ai-assistant.apk
+          if [ "$APK_PATH" != "$OUT_APK" ]; then cp "$APK_PATH" "$OUT_APK"; fi
+          ls -lh "$OUT_APK"
 
-      - name: Upload APK Artifact
-        uses: actions/upload-artifact@v4
+      - name: Publish Direct APK to GitHub Releases (No ZIP)
+        uses: softprops/action-gh-release@v2
         with:
-          name: IMRAN-AI-APK
-          path: android-assistant-template/app/build/outputs/apk/debug/imran-ai-assistant.apk
-          if-no-files-found: error
-          retention-days: 30
+          tag_name: latest-apk
+          name: IMRAN AI APK (Terus Pasang)
+          body: |
+            Muat turun terus fail **imran-ai-assistant.apk** (tanpa ZIP).
+            Pautan tetap: https://github.com/${{ github.repository }}/releases/download/latest-apk/imran-ai-assistant.apk
+          make_latest: 'true'
+          files: android-assistant-template/app/build/outputs/apk/debug/imran-ai-assistant.apk
+
+      - name: Print Direct APK Download Link
+        run: |
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/download/latest-apk/imran-ai-assistant.apk"
+          echo "DIRECT_APK_URL=$DIRECT_URL"
+          {
+            echo "### Muat Turun Terus APK (Tanpa ZIP)"
+            echo ""
+            echo "[**Muat Turun imran-ai-assistant.apk**]($DIRECT_URL)"
+          } >> "$GITHUB_STEP_SUMMARY"

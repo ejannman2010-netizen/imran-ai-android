@@ -2196,6 +2196,7 @@ Sila jana analisis produktiviti yang jujur berdasarkan data sebenar di atas (jan
     }
     res.setHeader('Content-Type', 'application/vnd.android.package-archive');
     res.setHeader('Content-Disposition', 'attachment; filename="imran-ai-assistant.apk"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cache-Control', 'no-store');
     res.sendFile(found);
   });
