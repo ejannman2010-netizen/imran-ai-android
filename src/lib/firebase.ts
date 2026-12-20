@@ -1,12 +1,17 @@
 import { initializeApp } from 'firebase/app';
 import {
   getAuth,
+  initializeAuth,
+  browserLocalPersistence,
+  inMemoryPersistence,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
   sendPasswordResetEmail,
   onAuthStateChanged,
-  User,
+  type Auth,
+  type User,
 } from 'firebase/auth';
 import {
   initializeFirestore,
@@ -68,7 +73,19 @@ export const db = initializeFirestore(
     : {},
   firebaseConfig.firestoreDatabaseId
 );
-export const auth = getAuth(app);
+export const auth: Auth = (() => {
+  if (typeof window === 'undefined') {
+    return getAuth(app);
+  }
+  try {
+    return initializeAuth(app, {
+      persistence: [browserLocalPersistence, inMemoryPersistence],
+      popupRedirectResolver: browserPopupRedirectResolver,
+    });
+  } catch {
+    return getAuth(app);
+  }
+})();
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

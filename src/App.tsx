@@ -490,7 +490,13 @@ function MainApp() {
       webSearchDefault: localPrefs.webSearchDefault,
     });
 
+    // Safety fallback: ensure app never stalls waiting for auth cookies/storage in strict WebViews
+    const authReadyTimer = window.setTimeout(() => {
+      setAuthReady(true);
+    }, 1500);
+
     const unsub = subscribeAuth((user) => {
+      window.clearTimeout(authReadyTimer);
       setFirebaseUser(user);
       if (user) {
         // Set user profile immediately — zero blocking spinner on login/register!
@@ -572,7 +578,10 @@ function MainApp() {
         setAuthReady(true);
       }
     });
-    return unsub;
+    return () => {
+      window.clearTimeout(authReadyTimer);
+      unsub();
+    };
   }, []);
 
   useEffect(() => {
