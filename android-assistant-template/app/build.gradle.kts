@@ -6,15 +6,20 @@ plugins {
 android {
     namespace = "com.imranai.assistant"
     compileSdk = 35
+    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         applicationId = "com.imranai.assistant"
         minSdk = 29 // Android 10+
-        targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        targetSdk = 34 // Dioptimumkan untuk Android 14 (Xiaomi MIUI / HyperOS / Pixel)
+        versionCode = 15
+        versionName = "2.4.0"
 
-        buildConfigField("String", "IMRAN_BACKEND_URL", "\"https://imranai2.ai.studio\"")
+        buildConfigField(
+            "String",
+            "IMRAN_BACKEND_URL",
+            "\"https://ais-pre-nyd2h4r3vatwka55hnq6jp-1019937991973.asia-southeast1.run.app\""
+        )
     }
 
     buildTypes {
@@ -42,8 +47,5 @@ android {
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("com.google.android.material:material:1.12.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Tiada kebergantungan pihak ketiga diperlukan: menggunakan API rasmi Android Framework.
 }

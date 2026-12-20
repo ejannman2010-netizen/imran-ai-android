@@ -12,8 +12,32 @@ KOTLINC="$KOTLIN_HOME/bin/kotlinc"
 KEYSTORE="$PROJECT_DIR/imran-signing.keystore"
 OUT_APK="$PROJECT_DIR/imran-ai-assistant.apk"
 
+PKG_NAME="com.imranai.assistant"
+VERSION_CODE="$(grep -oE 'versionCode\s*=\s*[0-9]+' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | head -n 1)"
+VERSION_NAME="$(grep -oE 'versionName\s*=\s*"[^"]+"' "$PROJECT_DIR/app/build.gradle.kts" | sed -E 's/.*"([^"]+)"/\1/' | head -n 1)"
+MIN_SDK="$(grep -oE 'minSdk\s*=\s*[0-9]+' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | head -n 1)"
+TARGET_SDK="$(grep -oE 'targetSdk\s*=\s*[0-9]+' "$PROJECT_DIR/app/build.gradle.kts" | grep -oE '[0-9]+' | head -n 1)"
+
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/compiled-res" "$BUILD_DIR/gen" "$BUILD_DIR/classes" "$BUILD_DIR/dex" "$HOME/.android"
+
+# Hasilkan salinan AndroidManifest.xml sementara dengan atribut package/version/uses-sdk
+# supaya fail asal app/src/main/AndroidManifest.xml kekal bersih untuk Gradle 8.9 / AGP 8.7.3.
+python3 - "$APP_SRC/AndroidManifest.xml" "$BUILD_DIR/AndroidManifest.xml" "$PKG_NAME" "$VERSION_CODE" "$VERSION_NAME" "$MIN_SDK" "$TARGET_SDK" <<'PYEOF'
+import sys
+src, dst, pkg, vc, vn, min_sdk, target_sdk = sys.argv[1:8]
+text = open(src, "r", encoding="utf-8").read().lstrip()
+if 'package="' not in text:
+    text = text.replace(
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android">',
+        f'<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        f'    package="{pkg}"\n'
+        f'    android:versionCode="{vc}"\n'
+        f'    android:versionName="{vn}">\n\n'
+        f'    <uses-sdk android:minSdkVersion="{min_sdk}" android:targetSdkVersion="{target_sdk}" />'
+    )
+open(dst, "w", encoding="utf-8").write(text)
+PYEOF
 
 echo "[1/6] Compile Android resources (aapt2 compile)..."
 "$BUILD_TOOLS/aapt2" compile --dir "$APP_SRC/res" -o "$BUILD_DIR/compiled-res/resources.zip"
@@ -22,7 +46,7 @@ echo "[2/6] Link manifest & resources (aapt2 link)..."
 "$BUILD_TOOLS/aapt2" link \
   -o "$BUILD_DIR/base-unsigned.apk" \
   -I "$ANDROID_JAR" \
-  --manifest "$APP_SRC/AndroidManifest.xml" \
+  --manifest "$BUILD_DIR/AndroidManifest.xml" \
   --java "$BUILD_DIR/gen" \
   --auto-add-overlay \
   "$BUILD_DIR/compiled-res/resources.zip"
@@ -44,7 +68,7 @@ fi
 echo "[4/6] Convert bytecode + kotlin-stdlib to classes.dex (d8)..."
 "$BUILD_TOOLS/d8" \
   --lib "$ANDROID_JAR" \
-  --min-api 29 \
+  --min-api "$MIN_SDK" \
   --output "$BUILD_DIR/dex" \
   $(find "$BUILD_DIR/classes" -name "*.class" | sort) \
   "$KOTLIN_HOME/lib/kotlin-stdlib.jar"
