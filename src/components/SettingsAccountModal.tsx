@@ -21,6 +21,7 @@ import {
   Radio,
   Flashlight,
   Download,
+  FileArchive,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -249,7 +250,7 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
       <div className="w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111720] text-slate-900 dark:text-slate-100 overflow-hidden shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <h2 className="text-base font-semibold">Tetapan & Akaun IMRAN AI</h2>
+          <h2 className="text-base font-semibold">Tetapan IMRAN AI</h2>
           <button
             type="button"
             onClick={onClose}
@@ -272,7 +273,7 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
             }`}
           >
             <UserIcon className="w-3.5 h-3.5" />
-            <span>Akaun & Keselamatan</span>
+            <span>Mod Tanpa Akaun</span>
           </button>
 
           <button
@@ -319,105 +320,16 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
           {tab === 'account' && (
             <div className="space-y-6">
-              {isSignedIn && userProfile ? (
-                <>
-                  <div className="flex items-center justify-between gap-4 p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D131B]">
-                    <div className="flex items-center gap-3 min-w-0">
-                      {userProfile.photoURL ? (
-                        <img
-                          src={userProfile.photoURL}
-                          alt={userProfile.displayName}
-                          referrerPolicy="no-referrer"
-                          className="w-11 h-11 rounded-full object-cover shrink-0"
-                        />
-                      ) : (
-                        <div className="w-11 h-11 rounded-full accent-soft-bg accent-text flex items-center justify-center shrink-0">
-                          <UserIcon className="w-5 h-5" />
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold truncate">{userProfile.displayName}</div>
-                        <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {userProfile.email}
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={onSignOut}
-                      className="px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Log Keluar</span>
-                    </button>
-                  </div>
-
-                  <form onSubmit={handleSaveName} className="space-y-2">
-                    <label className="block text-xs font-medium text-slate-600 dark:text-slate-400">
-                      Nama Paparan Profil
-                    </label>
-                    <div className="flex gap-2">
-                      <input
-                        type="text"
-                        value={displayNameDraft}
-                        onChange={(e) => setDisplayNameDraft(e.target.value)}
-                        placeholder={userProfile.displayName}
-                        className="flex-1 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] text-sm outline-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={savingProfile}
-                        className="px-4 h-10 rounded-xl text-xs font-semibold text-white accent-bg cursor-pointer disabled:opacity-50"
-                      >
-                        {savingProfile ? 'Menyimpan...' : 'Simpan'}
-                      </button>
-                    </div>
-                  </form>
-                </>
-              ) : (
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D131B] space-y-3">
-                  <h3 className="text-sm font-semibold">Daftar atau Log Masuk Akaun</h3>
-                  <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Log masuk atau daftar akaun menggunakan Google. Tiada penyegerakan tambahan diperlukan — aplikasi boleh terus digunakan dalam talian dan luar talian.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onSignIn}
-                    className="min-h-[44px] px-4 py-2.5 rounded-xl text-xs font-semibold text-white accent-bg inline-flex items-center gap-2 cursor-pointer"
-                  >
-                    <LogIn className="w-4 h-4" />
-                    <span>Log Masuk / Daftar dengan Google</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Security & Password Recovery */}
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="p-5 rounded-xl border border-emerald-500/25 bg-emerald-500/5 space-y-2.5">
                 <div className="flex items-center gap-2">
-                  <Shield className="w-4 h-4 accent-text" />
-                  <h3 className="text-sm font-semibold">Keselamatan & Pemulihan Kata Laluan</h3>
+                  <Shield className="w-4 h-4 text-emerald-500" />
+                  <h3 className="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+                    Mod Terus Aktif (Tanpa Akaun &amp; Sifar Semakan Cookie)
+                  </h3>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Pengesahan Google dilindungi oleh keselamatan dua langkah Google. Jika anda turut mengaktifkan penyedia E-mel/Kata Laluan pada konsol Firebase anda, anda boleh menghantar pautan tetapan semula kata laluan di bawah.
+                  IMRAN AI berjalan terus tanpa perlu log masuk, daftar akaun, atau semakan cookie. Semua perbualan, memori jangka panjang, nota, fail, plugins, skills, projek dan tetapan anda disimpan terus pada peranti ini dan boleh digunakan dalam talian serta luar talian.
                 </p>
-                <div className="flex gap-2">
-                  <input
-                    type="email"
-                    value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    placeholder="emel@contoh.com"
-                    className="flex-1 h-10 px-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] text-xs outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onRequestPasswordReset(resetEmail)}
-                    className="px-3.5 h-10 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
-                  >
-                    <KeyRound className="w-3.5 h-3.5" />
-                    <span>Pulih Kata Laluan</span>
-                  </button>
-                </div>
               </div>
 
               {/* Data Cleanup */}
@@ -941,16 +853,24 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
                     Projek Natif Android Default Digital Assistant (Kotlin / Android 9+)
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Pasang APK natif IMRAN AI (v2.5.0 — sokongan <strong>Android 9 ke atas</strong>, <strong>2 togol Quick Settings berasingan</strong>: <em>IMRAN AI</em> untuk buka aplikasi utama &amp; <em>IMRAN AI Assistant</em> untuk aktifkan pembantu digital suara / VoiceInteractionService, butang Live tetingkap terapung bar kompak bawah dengan Mic &amp; Hantar menyala, memori automatik dengan kad &ldquo;Memori Disimpan&rdquo;, log masuk pantas, Plugins, Skills, Projek, Push Notifikasi teks natif Android, mod dalam talian &amp; luar talian, jana gambar terus dalam chat, tekan &amp; tahan 2 saat untuk Edit/Salin/Kongsi prompt, Pelayar Web Masa Nyata [Auto Web], mood ekspresif &amp; emoji, Kongsi Skrin &amp; Kamera langsung, serta 5 pilihan suara rasmi IMRAN AI) di bawah.
+                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Pasang APK natif IMRAN AI (v2.6.0 — <strong>tanpa akaun &amp; sifar semakan cookie</strong>, sokongan <strong>Android 9 ke atas</strong>, <strong>2 togol Quick Settings berasingan</strong>: <em>IMRAN AI</em> untuk buka aplikasi utama &amp; <em>IMRAN AI Assistant</em> untuk aktifkan pembantu digital suara / VoiceInteractionService, butang Live tetingkap terapung bar kompak bawah dengan Mic &amp; Hantar menyala, memori automatik dengan kad &ldquo;Memori Disimpan&rdquo;, Plugins, Skills, Projek, Push Notifikasi teks natif Android, mod dalam talian &amp; luar talian, jana gambar terus dalam chat, tekan &amp; tahan 2 saat untuk Edit/Salin/Kongsi prompt, Pelayar Web Masa Nyata [Auto Web], mood ekspresif &amp; emoji, Kongsi Skrin &amp; Kamera langsung, serta 5 pilihan suara rasmi IMRAN AI) di bawah.
                   </p>
-                  <div className="pt-2">
+                  <div className="pt-2 flex flex-wrap items-center gap-2">
                     <a
                       href="/downloads/imran-ai-assistant.apk"
                       download="imran-ai-assistant.apk"
                       className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-white accent-bg inline-flex items-center gap-2 hover:opacity-95"
                     >
                       <Download className="w-4 h-4" />
-                      <span>Muat Turun APK Pembantu Digital (Xiaomi 11T / Android 14)</span>
+                      <span>Muat Turun APK Terus (v2.6.0)</span>
+                    </a>
+                    <a
+                      href="/downloads/imran-ai-assistant-apk.zip"
+                      download="imran-ai-assistant-apk.zip"
+                      className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 bg-slate-50 dark:bg-slate-800/80 inline-flex items-center gap-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      <FileArchive className="w-4 h-4 accent-text" />
+                      <span>Muat Turun ZIP APK (Ekstrak)</span>
                     </a>
                   </div>
                 </div>

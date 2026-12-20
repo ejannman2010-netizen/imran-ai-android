@@ -194,10 +194,13 @@ class MainActivity : Activity() {
             settings.mediaPlaybackRequiresUserGesture = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             settings.cacheMode = WebSettings.LOAD_DEFAULT
-            settings.userAgentString = "${settings.userAgentString} ImranAI-Android/2.4.0"
+            settings.userAgentString = "${settings.userAgentString} ImranAI-Android/2.6.0"
 
-            CookieManager.getInstance().setAcceptCookie(true)
-            CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            try {
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
+            } catch (_: Exception) {
+                // abaikan pada peranti tanpa pengendali kuki WebView
+            }
 
             addJavascriptInterface(ImranWebBridge(), "ImranAndroidBridge")
 

@@ -577,50 +577,19 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* Account & Settings Footer */}
         <div className="p-3 border-t border-slate-200 dark:border-slate-800/80 space-y-2 shrink-0">
-          {isSignedIn && userProfile ? (
-            <div className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl bg-slate-100 dark:bg-[#161D27]">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {userProfile.photoURL ? (
-                  <img
-                    src={userProfile.photoURL}
-                    alt={userProfile.displayName}
-                    referrerPolicy="no-referrer"
-                    className="w-8 h-8 rounded-full object-cover shrink-0"
-                  />
-                ) : (
-                  <div className="w-8 h-8 rounded-full accent-soft-bg accent-text flex items-center justify-center shrink-0">
-                    <UserIcon className="w-4 h-4" />
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-                    {userProfile.displayName}
-                  </div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                    {userProfile.email}
-                  </div>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onSignOut}
-                title="Log keluar"
-                aria-label="Log keluar"
-                className="p-2 rounded-lg text-slate-500 hover:text-rose-500 transition-colors cursor-pointer shrink-0"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+          <div className="flex items-center gap-2.5 px-3 py-2 rounded-xl bg-slate-100 dark:bg-[#161D27] border border-slate-200 dark:border-slate-800/80">
+            <div className="w-8 h-8 rounded-full accent-soft-bg accent-text flex items-center justify-center shrink-0">
+              <UserIcon className="w-4 h-4" />
             </div>
-          ) : (
-            <button
-              type="button"
-              onClick={onSignIn}
-              className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#161D27] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
-            >
-              <LogIn className="w-4 h-4 accent-text" />
-              <span>Log Masuk / Daftar</span>
-            </button>
-          )}
+            <div className="min-w-0">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                Mod Terus · Tanpa Akaun
+              </div>
+              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                Simpanan peranti · Tiada cookie
+              </div>
+            </div>
+          </div>
 
           <PWAInstallButton variant="sidebar" />
 
@@ -634,7 +603,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <span className="flex items-center gap-2">
               <Settings className="w-4 h-4" />
-              <span>Tetapan &amp; Akaun</span>
+              <span>Tetapan</span>
             </span>
             <span className="text-[11px] text-slate-400">Tema · PWA · Model</span>
           </button>

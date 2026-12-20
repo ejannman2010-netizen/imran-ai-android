@@ -170,7 +170,7 @@ const INITIAL_LOCAL_PREFS: LocalPrefs = {
 };
 
 function MainApp() {
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(true);
   const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
 
@@ -470,118 +470,6 @@ function MainApp() {
 
   useEffect(() => {
     refreshConnectors();
-    if (navigator.onLine) {
-      testFirestoreConnection();
-    }
-    const buildInstantProfile = (user: User): UserProfile => ({
-      uid: user.uid,
-      displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna IMRAN AI',
-      email: user.email || '',
-      photoURL: user.photoURL || undefined,
-      themeMode: localPrefs.themeMode,
-      accentColor: localPrefs.accentColor,
-      fontSize: localPrefs.fontSize,
-      density: localPrefs.density,
-      preferredConnector: localPrefs.preferredConnector,
-      preferredModel: localPrefs.preferredModel,
-      preferredLanguage: localPrefs.preferredLanguage,
-      voiceName: localPrefs.voiceName,
-      memoryEnabled: localPrefs.memoryEnabled,
-      webSearchDefault: localPrefs.webSearchDefault,
-    });
-
-    // Safety fallback: ensure app never stalls waiting for auth cookies/storage in strict WebViews
-    const authReadyTimer = window.setTimeout(() => {
-      setAuthReady(true);
-    }, 1500);
-
-    const unsub = subscribeAuth((user) => {
-      window.clearTimeout(authReadyTimer);
-      setFirebaseUser(user);
-      if (user) {
-        // Set user profile immediately — zero blocking spinner on login/register!
-        setUserProfile(buildInstantProfile(user));
-        setAuthReady(true);
-
-        if (!navigator.onLine) return;
-
-        // Hydrate Firestore records silently in the background
-        void (async () => {
-          try {
-            const [
-              profileRes,
-              convsRes,
-              memsRes,
-              notesRes,
-              filesRes,
-              creationsRes,
-              workflowsRes,
-              promptsRes,
-            ] = await Promise.allSettled([
-              ensureUserProfile(user),
-              fetchConversations(user.uid),
-              fetchMemories(user.uid),
-              fetchNotes(user.uid),
-              fetchUploadedFiles(user.uid),
-              fetchStudioCreations(user.uid),
-              fetchWorkflows(user.uid),
-              fetchPromptTemplates(user.uid),
-            ]);
-
-            if (profileRes.status === 'fulfilled' && profileRes.value) {
-              setUserProfile(profileRes.value);
-              setWebSearch(profileRes.value.webSearchDefault);
-            }
-            if (convsRes.status === 'fulfilled' && convsRes.value.length > 0) {
-              setConversations(convsRes.value);
-              setActiveConvId((prev) => prev || convsRes.value[0].id);
-              const firstMsgs = mergeCachedImages(
-                await fetchMessages(user.uid, convsRes.value[0].id)
-              );
-              setMessagesByConv((prev) => ({ ...prev, [convsRes.value[0].id]: firstMsgs }));
-            }
-            if (memsRes.status === 'fulfilled' && memsRes.value.length > 0) {
-              setMemories((prev) => {
-                const seen = new Set(prev.map((m) => `${m.category}:${m.content.toLowerCase()}`));
-                const merged = [...prev];
-                for (const m of memsRes.value) {
-                  const key = `${m.category}:${m.content.toLowerCase()}`;
-                  if (!seen.has(key)) {
-                    seen.add(key);
-                    merged.push(m);
-                  }
-                }
-                return merged;
-              });
-            }
-            if (notesRes.status === 'fulfilled' && notesRes.value.length > 0) {
-              setNotes(notesRes.value);
-            }
-            if (filesRes.status === 'fulfilled' && filesRes.value.length > 0) {
-              setUploadedFiles(filesRes.value);
-            }
-            if (creationsRes.status === 'fulfilled' && creationsRes.value.length > 0) {
-              setStudioCreations(creationsRes.value);
-            }
-            if (workflowsRes.status === 'fulfilled' && workflowsRes.value.length > 0) {
-              setWorkflows(workflowsRes.value);
-            }
-            if (promptsRes.status === 'fulfilled' && promptsRes.value.length > 0) {
-              setPrompts(promptsRes.value);
-            }
-          } catch {
-            // Keep instant local state active seamlessly
-          }
-        })();
-      } else {
-        setUserProfile(null);
-        setAuthReady(true);
-      }
-    });
-    return () => {
-      window.clearTimeout(authReadyTimer);
-      unsub();
-    };
   }, []);
 
   useEffect(() => {
@@ -618,32 +506,10 @@ function MainApp() {
   };
 
   const handleSignIn = async () => {
-    try {
-      const user = await signInWithGooglePopup();
-      if (user) {
-        setFirebaseUser(user);
-        setUserProfile({
-          uid: user.uid,
-          displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna IMRAN AI',
-          email: user.email || '',
-          photoURL: user.photoURL || undefined,
-          themeMode: localPrefs.themeMode,
-          accentColor: localPrefs.accentColor,
-          fontSize: localPrefs.fontSize,
-          density: localPrefs.density,
-          preferredConnector: localPrefs.preferredConnector,
-          preferredModel: localPrefs.preferredModel,
-          preferredLanguage: localPrefs.preferredLanguage,
-          voiceName: localPrefs.voiceName,
-          memoryEnabled: localPrefs.memoryEnabled,
-          webSearchDefault: localPrefs.webSearchDefault,
-        });
-        setAuthReady(true);
-      }
-      notify('Berjaya log masuk — sedia digunakan!');
-    } catch (err) {
-      notify(err instanceof Error ? err.message : 'Log masuk dibatalkan atau gagal.');
-    }
+    setFirebaseUser(null);
+    setUserProfile(null);
+    setAuthReady(true);
+    notify('Mod terus tanpa akaun aktif — tiada log masuk atau semakan cookie diperlukan.');
   };
 
   const handleSignOut = async () => {

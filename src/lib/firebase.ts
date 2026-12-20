@@ -2,9 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   initializeAuth,
-  browserLocalPersistence,
   inMemoryPersistence,
-  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signInWithPopup,
   signOut,
@@ -79,8 +77,7 @@ export const auth: Auth = (() => {
   }
   try {
     return initializeAuth(app, {
-      persistence: [browserLocalPersistence, inMemoryPersistence],
-      popupRedirectResolver: browserPopupRedirectResolver,
+      persistence: inMemoryPersistence,
     });
   } catch {
     return getAuth(app);

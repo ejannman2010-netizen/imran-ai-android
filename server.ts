@@ -2201,6 +2201,19 @@ Sila jana analisis produktiviti yang jujur berdasarkan data sebenar di atas (jan
     res.sendFile(found);
   });
 
+  app.get('/downloads/imran-ai-assistant-apk.zip', (_req, res) => {
+    const zipPath = path.resolve(__dirname, 'public/downloads/imran-ai-assistant-apk.zip');
+    if (!fs.existsSync(zipPath)) {
+      res.status(404).json({ error: 'Fail ZIP APK belum ditemui.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', 'attachment; filename="imran-ai-assistant-apk.zip"');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(zipPath);
+  });
+
   const httpServer = http.createServer(app);
 
   if (process.env.NODE_ENV !== 'production') {
