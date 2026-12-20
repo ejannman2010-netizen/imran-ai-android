@@ -10,10 +10,10 @@ android {
 
     defaultConfig {
         applicationId = "com.imranai.assistant"
-        minSdk = 29 // Android 10+
+        minSdk = 28 // Android 9+ (Pie hingga Android 15)
         targetSdk = 34 // Dioptimumkan untuk Android 14 (Xiaomi MIUI / HyperOS / Pixel)
-        versionCode = 15
-        versionName = "2.4.0"
+        versionCode = 16
+        versionName = "2.5.0"
 
         buildConfigField(
             "String",

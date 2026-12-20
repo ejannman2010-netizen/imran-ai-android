@@ -938,10 +938,10 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
                 <div className="space-y-1">
                   <h3 className="text-sm font-semibold">
-                    Projek Natif Android Default Digital Assistant (Kotlin / Android 10+)
+                    Projek Natif Android Default Digital Assistant (Kotlin / Android 9+)
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Pasang APK natif IMRAN AI (v2.4.0 — <strong>2 togol Quick Settings berasingan</strong>: <em>IMRAN AI</em> untuk buka aplikasi utama &amp; <em>IMRAN AI Assistant</em> untuk aktifkan pembantu digital suara / VoiceInteractionService, butang Live tetingkap terapung bar kompak bawah dengan Mic &amp; Hantar menyala, memori automatik dengan kad &ldquo;Memori Disimpan&rdquo;, log masuk pantas, Plugins, Skills, Projek, Push Notifikasi teks natif Android, mod dalam talian &amp; luar talian, jana gambar terus dalam chat, tekan &amp; tahan 2 saat untuk Edit/Salin/Kongsi prompt, Pelayar Web Masa Nyata [Auto Web], mood ekspresif &amp; emoji, Kongsi Skrin &amp; Kamera langsung, serta 5 pilihan suara rasmi IMRAN AI) di bawah.
+                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Pasang APK natif IMRAN AI (v2.5.0 — sokongan <strong>Android 9 ke atas</strong>, <strong>2 togol Quick Settings berasingan</strong>: <em>IMRAN AI</em> untuk buka aplikasi utama &amp; <em>IMRAN AI Assistant</em> untuk aktifkan pembantu digital suara / VoiceInteractionService, butang Live tetingkap terapung bar kompak bawah dengan Mic &amp; Hantar menyala, memori automatik dengan kad &ldquo;Memori Disimpan&rdquo;, log masuk pantas, Plugins, Skills, Projek, Push Notifikasi teks natif Android, mod dalam talian &amp; luar talian, jana gambar terus dalam chat, tekan &amp; tahan 2 saat untuk Edit/Salin/Kongsi prompt, Pelayar Web Masa Nyata [Auto Web], mood ekspresif &amp; emoji, Kongsi Skrin &amp; Kamera langsung, serta 5 pilihan suara rasmi IMRAN AI) di bawah.
                   </p>
                   <div className="pt-2">
                     <a

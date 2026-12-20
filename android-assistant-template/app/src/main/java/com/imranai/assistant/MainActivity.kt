@@ -478,15 +478,15 @@ class MainActivity : Activity() {
 
     private fun updateAssistantBannerVisibility() {
         val banner = assistantBanner ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val showBanner = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val roleManager = getSystemService(RoleManager::class.java)
-            val showBanner = roleManager != null &&
+            roleManager != null &&
                 roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT) &&
                 !AssistantLauncher.isImranDefaultAssistant(this)
-            banner.visibility = if (showBanner) View.VISIBLE else View.GONE
         } else {
-            banner.visibility = View.GONE
+            !AssistantLauncher.isImranDefaultAssistant(this)
         }
+        banner.visibility = if (showBanner) View.VISIBLE else View.GONE
     }
 
     private fun promptDefaultAssistantRole() {
