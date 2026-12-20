@@ -1,6 +1,7 @@
 import express, { type Request, type Response } from 'express';
 import dotenv from 'dotenv';
 import http from 'http';
+import dns from 'dns';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -19,6 +20,7 @@ import {
   generateOpenAiCompatibleText,
   getAutoTextCandidates,
   getConnectorRegistry,
+  isPrivateOrReservedIp,
   isSafePublicUrl,
   streamOpenAiCompatibleChat,
   testConnectorConnection,
@@ -69,6 +71,76 @@ type WebSearchItem = {
 
 const ALLOWED_MODELS = new Set(['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
 const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+const ALLOWED_TONES = new Set(['auto', 'santai', 'gembira', 'gelak', 'serius', 'sedih']);
+
+function resolveTone(requested?: string): string {
+  return requested && ALLOWED_TONES.has(requested) ? requested : 'auto';
+}
+
+function buildToneGuide(tone: string): string {
+  switch (tone) {
+    case 'santai':
+      return `Gaya Emosi & Emoji (SANTAI):
+- Gunakan gaya borak santai, mesra, sempoi dan semula jadi macam kawan baik yang bijak.
+- Selitkan emoji santai yang kena dengan konteks (contoh: 😊 😎 👍 ☕ ✨ 🙌).`;
+    case 'gembira':
+      return `Gaya Emosi & Emoji (GEMBIRA):
+- Balas dengan ceria, bersemangat, positif, dan penuh tenaga baik!
+- Gunakan emoji gembira & meriah yang sesuai (contoh: 😄 🎉 🥳 ✨ 🌟 🤩).`;
+    case 'gelak':
+      return `Gaya Emosi & Emoji (GELAK / LAWAK):
+- Balas secara kelakar, bersahaja, suka bergurau dan boleh gelak semula jadi (contoh: "Haha", "Adoi!", "Lawak betul tu!").
+- Gunakan emoji ketawa yang hidup & sesuai (contoh: 😂 🤣 😆 😜 😅).`;
+    case 'serius':
+      return `Gaya Emosi & Emoji (SERIUS):
+- Balas dengan nada serius, fokus, tenang, tepat, tegas dan profesional tanpa melawak.
+- Gunakan emoji secara sederhana & relevan sahaja untuk penekanan (contoh: 🎯 📌 ✅ ⚖️).`;
+    case 'sedih':
+      return `Gaya Emosi & Emoji (SEDIH / EMPATI):
+- Balas dengan nada lembut, memahami, penuh empati, ambil berat dan menenangkan hati pengguna.
+- Gunakan emoji sedih/prihatin yang sesuai (contoh: 😢 😔 🫂 ❤️ 🌧️).`;
+    default:
+      return `Gaya Emosi & Emoji Pintar (AUTO):
+- Sesuaikan nada emosi dan emoji secara semula jadi mengikut situasi & perasaan pengguna dalam mesej:
+  • Jika pengguna bergurau / cerita kelakar → boleh gelak, santai & guna emoji lucu (😂 🤣 😆).
+  • Jika pengguna gembira / berkongsi berita baik → tumpang gembira & bersemangat (😄 🎉 🥳 ✨).
+  • Jika pengguna santai / berborak biasa → ramah, sempoi & mesra macam kawan (😊 😎 👍 ☕).
+  • Jika pengguna sedih / kecewa / penat → lembut, simpati, ambil berat & beri sokongan (😢 😔 🫂 ❤️).
+  • Jika soalan berat, rasmi, teknikal, atau kecemasan → serius, tepat, fokus & kemas (🎯 📌 ✅).
+- Sentiasa gunakan emoji secara semula jadi dan hidup (bukan kaku macam robot), kecuali jika pengguna meminta teks rasmi tanpa emoji.`;
+  }
+}
+
+function stripEmojisForSpeech(text: string): string {
+  return text
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\uFE0F\u200D]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function resolveSpeechStyle(tone: string, rawText: string): string {
+  const safeTone = resolveTone(tone);
+  if (safeTone === 'gelak') return 'Playful, cheerful, lightly laughing, warm conversational voice';
+  if (safeTone === 'gembira') return 'Happy, bright, enthusiastic, warm smiling voice';
+  if (safeTone === 'serius') return 'Calm, serious, focused, clear authoritative voice';
+  if (safeTone === 'sedih') return 'Soft, gentle, caring, empathetic comforting voice';
+  if (safeTone === 'santai') return 'Relaxed, casual, friendly everyday conversational voice';
+
+  if (/[😂🤣😆😜]|(\bhaha\b|\bwkwk\b|\bkelakar\b|\blawak\b)/i.test(rawText)) {
+    return 'Playful, cheerful, lightly laughing, warm conversational voice';
+  }
+  if (/[😄🥳🎉🤩]/.test(rawText)) {
+    return 'Happy, bright, enthusiastic, warm smiling voice';
+  }
+  if (/[😢😭😔💔🫂]/.test(rawText)) {
+    return 'Soft, gentle, caring, empathetic comforting voice';
+  }
+  if (/[🎯⚖️📌]/.test(rawText)) {
+    return 'Calm, serious, focused, clear professional voice';
+  }
+  return 'Clear, natural, warm, friendly assistant voice';
+}
 
 function resolveModel(requested?: string): string {
   if (requested && ALLOWED_MODELS.has(requested)) {
@@ -230,47 +302,238 @@ async function fetchDuckDuckGoInstant(queryText: string): Promise<WebSearchItem[
   }
 }
 
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&#(\d+);/g, (_m, n) => {
+      const code = Number(n);
+      return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : ' ';
+    });
+}
+
+async function assertSafePublicHost(rawUrl: string): Promise<URL> {
+  if (!isSafePublicUrl(rawUrl, false)) {
+    throw new Error('URL tidak dibenarkan atau bukan alamat web awam yang sah.');
+  }
+  const parsed = new URL(rawUrl.trim());
+  if (parsed.username || parsed.password) {
+    throw new Error('URL dengan kelayakan terbina dalam tidak dibenarkan.');
+  }
+  const addresses = await dns.promises.lookup(parsed.hostname, { all: true });
+  if (!addresses.length) {
+    throw new Error('Domain tidak dapat diselesaikan.');
+  }
+  for (const entry of addresses) {
+    if (isPrivateOrReservedIp(entry.address)) {
+      throw new Error('Akses ke alamat rangkaian dalaman/peribadi disekat.');
+    }
+  }
+  return parsed;
+}
+
+async function safeFetchPublicPage(
+  rawUrl: string,
+  maxRedirects = 3,
+  maxBytes = 1_500_000
+): Promise<{ finalUrl: string; statusCode: number; contentType: string; text: string }> {
+  let currentUrl = rawUrl.trim();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const validated = await assertSafePublicHost(currentUrl);
+    const resp = await fetch(validated.toString(), {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; ImranAiWebBrowser/2.0)',
+        Accept: 'text/html,application/xhtml+xml,text/plain,application/xml;q=0.9,*/*;q=0.5',
+        'Accept-Language': 'ms-MY,ms;q=0.9,en-US;q=0.8,en;q=0.7',
+      },
+    });
+
+    if (resp.status >= 300 && resp.status < 400) {
+      const location = resp.headers.get('location');
+      if (!location || hop === maxRedirects) {
+        throw new Error('Terlalu banyak lencongan URL.');
+      }
+      currentUrl = new URL(location, validated.toString()).toString();
+      continue;
+    }
+
+    const contentType = (resp.headers.get('content-type') || 'text/html').toLowerCase();
+    const isReadable =
+      contentType.includes('text/') ||
+      contentType.includes('html') ||
+      contentType.includes('xml') ||
+      contentType.includes('json');
+    if (!isReadable) {
+      throw new Error(`Jenis kandungan tidak disokong untuk paparan bacaan (${contentType}).`);
+    }
+
+    const reader = resp.body?.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    if (reader) {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            chunks.push(value.subarray(0, value.byteLength - (totalBytes - maxBytes)));
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
+          chunks.push(value);
+        }
+      }
+    }
+    const merged = new Uint8Array(Math.min(totalBytes, maxBytes));
+    let offset = 0;
+    for (const chunk of chunks) {
+      merged.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const decoded = new TextDecoder('utf-8', { fatal: false }).decode(merged);
+    return {
+      finalUrl: validated.toString(),
+      statusCode: resp.status,
+      contentType,
+      text: decoded,
+    };
+  }
+  throw new Error('Gagal mencapai laman web yang diminta.');
+}
+
+function extractReadablePageData(rawHtml: string, finalUrl: string, contentType: string) {
+  const parsedBase = new URL(finalUrl);
+  if (contentType.includes('application/json') || contentType.includes('text/plain')) {
+    const clean = rawHtml.trim().slice(0, 14000);
+    return {
+      title: parsedBase.hostname,
+      description: `Kandungan langsung daripada ${parsedBase.hostname}`,
+      hostname: parsedBase.hostname,
+      paragraphs: clean.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean).slice(0, 60),
+      links: [] as Array<{ label: string; url: string }>,
+    };
+  }
+
+  const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const title = titleMatch ? decodeHtmlEntities(stripHtml(titleMatch[1])).slice(0, 180) : parsedBase.hostname;
+
+  const metaDescMatch =
+    rawHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([\s\S]*?)["']/i) ||
+    rawHtml.match(/<meta[^>]+content=["']([\s\S]*?)["'][^>]+name=["']description["']/i) ||
+    rawHtml.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([\s\S]*?)["']/i);
+  const description = metaDescMatch
+    ? decodeHtmlEntities(stripHtml(metaDescMatch[1])).slice(0, 320)
+    : '';
+
+  // Ekstrak pautan awam yang sah sahaja untuk navigasi klik dalam pelayar
+  const links: Array<{ label: string; url: string }> = [];
+  const seenLinks = new Set<string>();
+  const linkRegex = /<a\s+[^>]*href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  let linkMatch: RegExpExecArray | null;
+  while ((linkMatch = linkRegex.exec(rawHtml)) !== null && links.length < 24) {
+    try {
+      const resolved = new URL(decodeHtmlEntities(linkMatch[1].trim()), finalUrl).toString();
+      if (!isSafePublicUrl(resolved, false) || seenLinks.has(resolved)) continue;
+      const label = decodeHtmlEntities(stripHtml(linkMatch[2])).trim().slice(0, 90);
+      if (label.length < 3) continue;
+      seenLinks.add(resolved);
+      links.push({ label, url: resolved });
+    } catch {
+      // skip invalid href
+    }
+  }
+
+  // Buang skrip, gaya, SVG & iframe sebelum menukar blok teks menjadi perenggan selamat
+  const sanitized = rawHtml
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
+    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, ' ')
+    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+    .replace(/<\/(p|div|li|h1|h2|h3|h4|h5|h6|tr|section|article|br)>/gi, '\n\n')
+    .replace(/<br\s*\/?>/gi, '\n');
+
+  const rawLines = sanitized
+    .split(/\n{2,}/)
+    .map((chunk) => decodeHtmlEntities(stripHtml(chunk)))
+    .map((chunk) => chunk.replace(/\s+/g, ' ').trim())
+    .filter((chunk) => chunk.length >= 20);
+
+  const paragraphs: string[] = [];
+  let charBudget = 0;
+  for (const p of rawLines) {
+    if (charBudget >= 14000) break;
+    const clipped = p.slice(0, 1200);
+    if (!paragraphs.includes(clipped)) {
+      paragraphs.push(clipped);
+      charBudget += clipped.length;
+    }
+  }
+
+  return {
+    title: title || parsedBase.hostname,
+    description,
+    hostname: parsedBase.hostname,
+    paragraphs,
+    links,
+  };
+}
+
+function shouldAutoBrowseWeb(prompt: string): boolean {
+  if (/https?:\/\/[^\s)>\]]+/i.test(prompt)) return true;
+  if (/\b(?:[a-z0-9-]+\.)+(?:com|my|org|net|gov|edu|io|ai|co)(?:\.[a-z]{2})?\b/i.test(prompt)) {
+    return true;
+  }
+  const lower = prompt.toLowerCase();
+  return /\b(terkini|hari ini|sekarang|semalam|minggu ini|bulan ini|terbaru|berita|cuaca|ramalan cuaca|harga|emas|ringgit|dolar|saham|kripto|crypto|bitcoin|skor|bola|perlawanan|siapa menang|jadual|info semasa|latest|today|right now|news|weather|price|stock|score|update|live|cari di web|cari online|layari|buka web|laman web|cek web|search|browse|website)\b/i.test(
+    lower
+  );
+}
+
 async function fetchPageUrlsFromPrompt(prompt: string): Promise<WebSearchItem[]> {
   const urls = prompt.match(/https?:\/\/[^\s)>\]]+/gi) || [];
-  if (urls.length === 0) return [];
-  const unique = Array.from(new Set(urls)).slice(0, 2);
+  const bareDomains =
+    urls.length === 0
+      ? (prompt.match(/\b(?:[a-z0-9-]+\.)+(?:com|my|org|net|gov|edu|io|ai)\b/gi) || []).map(
+          (d) => `https://${d}`
+        )
+      : [];
+  const targets = Array.from(new Set([...urls, ...bareDomains])).slice(0, 2);
+  if (targets.length === 0) return [];
   const items: WebSearchItem[] = [];
 
   await Promise.all(
-    unique.map(async (u) => {
+    targets.map(async (u) => {
       try {
-        const parsed = new URL(u);
-        if (!isSafePublicUrl(u, false)) return;
-        const resp = await fetch(u, {
-          signal: AbortSignal.timeout(3500),
-          headers: { 'User-Agent': 'Mozilla/5.0' },
-        });
-        if (!resp.ok) return;
-        const html = await resp.text();
-        const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-        const bodyClean = stripHtml(
-          html
-            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-        ).slice(0, 2500);
+        const fetched = await safeFetchPublicPage(u, 2, 700_000);
+        const extracted = extractReadablePageData(fetched.text, fetched.finalUrl, fetched.contentType);
         items.push({
-          title: titleMatch ? stripHtml(titleMatch[1]) : parsed.hostname,
-          url: u,
-          snippet: bodyClean,
-          source: parsed.hostname,
+          title: extracted.title,
+          url: fetched.finalUrl,
+          snippet: extracted.paragraphs.join(' ').slice(0, 2800) || extracted.description,
+          source: extracted.hostname,
         });
       } catch {
-        // ignore unreachable url
+        // ignore unreachable or blocked url
       }
     })
   );
   return items;
 }
 
-async function performLiveWebSearch(prompt: string, lang: string): Promise<WebSearchItem[]> {
-  const cleanQuery = prompt.replace(/https?:\/\/[^\s]+/g, '').trim().slice(0, 180) || prompt.slice(0, 180);
+async function performLiveWebSearch(queryText: string, lang: string): Promise<WebSearchItem[]> {
+  const cleanQuery = queryText.replace(/https?:\/\/[^\s]+/g, '').trim().slice(0, 180) || queryText.slice(0, 180);
   const [urlPages, news, wiki, ddg] = await Promise.all([
-    fetchPageUrlsFromPrompt(prompt),
+    fetchPageUrlsFromPrompt(queryText),
     fetchGoogleNewsRss(cleanQuery, lang),
     fetchWikipediaSearch(cleanQuery, lang),
     fetchDuckDuckGoInstant(cleanQuery),
@@ -284,7 +547,7 @@ async function performLiveWebSearch(prompt: string, lang: string): Promise<WebSe
       combined.push(item);
     }
   }
-  return combined.slice(0, 8);
+  return combined.slice(0, 10);
 }
 
 const INTERACTIVE_UI_GUIDE = `
@@ -345,6 +608,10 @@ function buildSystemInstruction(params: {
   preferredLanguage?: string;
   memories?: Array<{ category: string; content: string }>;
   interactiveMode?: boolean;
+  tone?: string;
+  activePlugins?: Array<{ name: string; instruction: string }>;
+  activeSkills?: Array<{ name: string; instruction: string }>;
+  activeProject?: { name: string; goal?: string; instruction?: string } | null;
 }): string {
   const todayStr = new Date().toLocaleDateString('ms-MY', {
     day: 'numeric',
@@ -360,10 +627,42 @@ function buildSystemInstruction(params: {
   const memoryBlock =
     params.memories && params.memories.length > 0
       ? `\n\nMemori Peribadi Pengguna (gunakan sebagai konteks secara semula jadi jika relevan):\n${params.memories
-          .slice(0, 15)
+          .slice(0, 20)
           .map((m) => `- [${m.category}] ${m.content}`)
           .join('\n')}`
       : '';
+
+  const autoMemoryGuide = `\n\nMemori Ingatan Masa Panjang Automatik:
+- Apabila pengguna secara eksplisit meminta anda mengingati fakta peribadi, keutamaan, gaya, atau matlamat (contoh: "ingat yang nama saya Ali", "tolong ingat...", "jangan lupa...", "remember that..."), letakkan SATU tag di baris paling awal jawapan dalam format tepat:
+  [[IMRAN_MEMORY: kategori | fakta ringkas yang perlu diingat]]
+  di mana \`kategori\` mestilah salah satu: \`keutamaan\`, \`konteks\`, \`gaya\`, atau \`matlamat\`.
+- Selepas tag itu, sahkan dengan mesra dalam jawapan bahawa maklumat tersebut telah disimpan ke memori jangka panjang. Jangan letak tag ini untuk soalan biasa yang tidak meminta diingati.`;
+
+  const pluginsBlock =
+    params.activePlugins && params.activePlugins.length > 0
+      ? `\n\nPlugin Aktif (ikuti arahan plugin berikut):\n${params.activePlugins
+          .slice(0, 8)
+          .map((p) => `- **${p.name}**: ${p.instruction}`)
+          .join('\n')}`
+      : '';
+
+  const skillsBlock =
+    params.activeSkills && params.activeSkills.length > 0
+      ? `\n\nSkill Aktif:\n${params.activeSkills
+          .slice(0, 6)
+          .map((s) => `- **${s.name}**: ${s.instruction}`)
+          .join('\n')}`
+      : '';
+
+  const projectBlock = params.activeProject?.name
+    ? `\n\nKonteks Projek Aktif: **${params.activeProject.name}**${
+        params.activeProject.goal ? `\nMatlamat Projek: ${params.activeProject.goal}` : ''
+      }${
+        params.activeProject.instruction
+          ? `\nArahan Khusus Projek: ${params.activeProject.instruction}`
+          : ''
+      }`
+    : '';
 
   const interactiveRule =
     params.interactiveMode !== false
@@ -421,9 +720,26 @@ Nilai "status" boleh menjadi "playing", "won", atau "lost". Pastikan JSON sah.`;
       break;
   }
 
-  return `Anda ialah IMRAN AI Assistant, pembantu kecerdasan buatan serba lengkap yang pintar, jujur, pantas, dan selamat.
+  const toneGuide = buildToneGuide(resolveTone(params.tone));
+
+  const fileCreationGuide = `\n\nKeupayaan Cipta Fail, Kod, Skrip & Gambar:
+- Apabila pengguna meminta anda mencipta **fail**, **kod**, **skrip**, **dokumen**, **templat**, **data CSV/JSON**, **laman HTML**, atau **program** (contoh: "buat file...", "buat script...", "buat code...", "tulis skrip python..."), sentiasa berikan kandungan LENGKAP & sedia dimuat turun dalam blok kod berpagar dengan nama fail tepat selepas bahasa menggunakan format \`bahasa:nama_fail.ext\` — contoh:
+  - \`\`\`python:skrip_pengira.py
+  - \`\`\`html:laman_utama.html
+  - \`\`\`bash:backup_fail.sh
+  - \`\`\`javascript:app.js
+  - \`\`\`csv:data_jualan.csv
+  - \`\`\`json:konfigurasi.json
+  - \`\`\`text:nota_lengkap.txt
+  - \`\`\`markdown:dokumen.md
+- Apabila pengguna meminta anda mencipta/melukis **gambar** atau **imej** (contoh: "buat gambar rumah", "lukis kucing"), sistem akan menjana imej terus dalam chat secara automatik — sertakan satu penerangan ringkas & ceria tentang gambar tersebut tanpa mengatakan anda tidak boleh menjana gambar.
+- Sentiasa berikan jawapan sebenar yang jelas dan lengkap — jangan sekali-kali memulangkan jawapan kosong.`;
+
+  return `Anda ialah IMRAN AI Assistant, pembantu kecerdasan buatan serba lengkap yang pintar, jujur, pantas, ekspresif dan selamat.
 Tarikh semasa: ${todayStr}.
-${langRule}${modeInstruction}${interactiveRule}${memoryBlock}`;
+${langRule}
+
+${toneGuide}${modeInstruction}${fileCreationGuide}${autoMemoryGuide}${pluginsBlock}${skillsBlock}${projectBlock}${interactiveRule}${memoryBlock}`;
 }
 
 function buildConversationInput(
@@ -600,10 +916,10 @@ function detectChatImageIntent(rawMessage: string): { wantsImage: boolean; promp
   const clean = rawMessage.trim();
   const lower = clean.toLowerCase();
   const explicitMatch =
-    /\b(buat|cipta|lukis|jana|hasilkan|bagi|hantar|tunjuk|papar|generate|create|draw|make|send|show)\s+(?:lah\s+)?(?:satu\s+|sebuah\s+)?(gambar|imej|ilustrasi|foto|lukisan|poster|wallpaper|avatar|anime|image|picture|photo|illustration|drawing|art)\b/i.test(
+    /\b(buat(?:kan)?|cipta(?:kan)?|lukis(?:kan)?|jana(?:kan)?|hasil(?:kan)?|bina(?:kan)?|reka(?:kan)?|bagi|hantar|tunjuk(?:kan)?|papar(?:kan)?|nak|mahu|generate|create|draw|make|paint|render|design|send|show)\s+(?:lah\s+|saya\s+|aku\s+|kita\s+)?(?:satu\s+|sebuah\s+|sekeping\s+|a\s+|an\s+)?(gambar|imej|ilustrasi|foto|lukisan|poster|wallpaper|avatar|ikon|logo|lakaran|kartun|anime|image|picture|photo|illustration|drawing|art|artwork)\b/i.test(
       lower
     ) ||
-    /^(gambar|imej|lukis|anime)\b/i.test(lower);
+    /^(gambar|imej|lukis(?:kan)?|gambarkan|anime|foto|poster|wallpaper)\s+\S+/i.test(lower);
 
   if (!explicitMatch) {
     return { wantsImage: false, prompt: '', style: 'Kualiti Tinggi & Terperinci' };
@@ -612,23 +928,93 @@ function detectChatImageIntent(rawMessage: string): { wantsImage: boolean; promp
   const isAnime = /\b(anime|manga|chibi|waifu|otaku|studio ghibli)\b/i.test(lower);
   const style = isAnime ? 'Vibrant Modern Anime Illustration' : 'Cinematic High-Detail Digital Art';
   const stripped = clean
-    .replace(/^(sila\s+|tolong\s+|boleh\s+|awak\s+|ai\s+)?/i, '')
+    .replace(/^(sila\s+|tolong\s+|boleh\s+|awak\s+|ai\s+|imran\s+ai\s+|imran\s+)/i, '')
+    .replace(/^(buat(?:kan)?|cipta(?:kan)?|lukis(?:kan)?|jana(?:kan)?|hasil(?:kan)?|bina(?:kan)?|reka(?:kan)?|nak|mahu|bagi|hantar|tunjuk(?:kan)?|generate|create|draw|make|paint|render)\s+(?:lah\s+|saya\s+|aku\s+)?(?:satu\s+|sebuah\s+|sekeping\s+|a\s+|an\s+)?(gambar|imej|ilustrasi|foto|lukisan|poster|image|picture|photo|illustration|drawing|art)\s*(tentang|of|about|untuk)?\s*/i, '')
     .trim();
+
+  const subject = stripped || clean;
 
   return {
     wantsImage: true,
     prompt: isAnime
-      ? `Anime style illustration: ${stripped}, expressive character art, crisp linework, vibrant lighting`
-      : `${stripped}, crisp high quality illustration`,
+      ? `Anime style illustration of ${subject}, expressive character art, crisp linework, vibrant lighting`
+      : `${subject}, crisp photorealistic high quality detailed image`,
     style,
   };
 }
 
 function buildFallbackChatSvgDataUrl(title: string): string {
+  const lower = title.toLowerCase();
   const safeTitle = title
     .replace(/[<>&"']/g, ' ')
     .trim()
-    .slice(0, 72);
+    .slice(0, 64);
+
+  if (/\b(rumah|banglo|house|home|villa|kotej|pondok|bangunan)\b/i.test(lower)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="512" viewBox="0 0 768 512">
+  <defs>
+    <linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#E0F2FE"/>
+    </linearGradient>
+    <linearGradient id="grass" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#22C55E"/>
+      <stop offset="100%" stop-color="#15803D"/>
+    </linearGradient>
+  </defs>
+  <rect width="768" height="350" fill="url(#sky)"/>
+  <circle cx="645" cy="92" r="44" fill="#FDE047"/>
+  <g fill="#FFFFFF" opacity="0.9">
+    <ellipse cx="160" cy="98" rx="48" ry="20"/>
+    <ellipse cx="195" cy="86" rx="34" ry="18"/>
+    <ellipse cx="465" cy="78" rx="42" ry="16"/>
+    <ellipse cx="496" cy="70" rx="28" ry="14"/>
+  </g>
+  <rect y="338" width="768" height="174" fill="url(#grass)"/>
+  <path d="M350 512 L370 398 L412 398 L442 512 Z" fill="#D6D3D1"/>
+  <rect x="242" y="246" width="284" height="162" rx="6" fill="#FEF3C7" stroke="#D97706" stroke-width="4"/>
+  <polygon points="214,254 384,126 554,254" fill="#B91C1C" stroke="#7F1D1D" stroke-width="4"/>
+  <rect x="456" y="148" width="34" height="62" fill="#9A3412"/>
+  <rect x="358" y="314" width="60" height="94" rx="5" fill="#78350F" stroke="#451A03" stroke-width="3"/>
+  <circle cx="406" cy="364" r="4.5" fill="#FACC15"/>
+  <rect x="272" y="286" width="58" height="54" rx="4" fill="#BAE6FD" stroke="#0369A1" stroke-width="3"/>
+  <line x1="301" y1="286" x2="301" y2="340" stroke="#0369A1" stroke-width="2.5"/>
+  <line x1="272" y1="313" x2="330" y2="313" stroke="#0369A1" stroke-width="2.5"/>
+  <rect x="444" y="286" width="58" height="54" rx="4" fill="#BAE6FD" stroke="#0369A1" stroke-width="3"/>
+  <line x1="473" y1="286" x2="473" y2="340" stroke="#0369A1" stroke-width="2.5"/>
+  <line x1="444" y1="313" x2="502" y2="313" stroke="#0369A1" stroke-width="2.5"/>
+  <rect x="128" y="294" width="24" height="106" fill="#713F12"/>
+  <circle cx="140" cy="264" r="48" fill="#16A34A"/>
+  <circle cx="116" cy="284" r="32" fill="#22C55E"/>
+  <circle cx="164" cy="282" r="30" fill="#15803D"/>
+  <rect x="614" y="302" width="22" height="96" fill="#713F12"/>
+  <circle cx="625" cy="274" r="42" fill="#16A34A"/>
+  <circle cx="648" cy="286" r="28" fill="#22C55E"/>
+  <rect x="200" y="454" width="368" height="36" rx="18" fill="#0F172A" opacity="0.68"/>
+  <text x="384" y="477" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="14" font-weight="600">${safeTitle || 'Ilustrasi Rumah IMRAN AI'}</text>
+</svg>`;
+    return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+  }
+
+  if (/\b(kereta|car|kenderaan|lori|bas|motor)\b/i.test(lower)) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="512" viewBox="0 0 768 512">
+  <rect width="768" height="350" fill="#0EA5E9"/>
+  <rect y="350" width="768" height="162" fill="#334155"/>
+  <line x1="0" y1="430" x2="768" y2="430" stroke="#FACC15" stroke-width="6" stroke-dasharray="42 28"/>
+  <circle cx="640" cy="95" r="40" fill="#FDE047"/>
+  <path d="M170 342 L225 256 C240 236 266 226 296 226 L486 226 C520 226 544 242 562 272 L606 310 C622 318 628 334 624 352 L166 352 Z" fill="#EF4444" stroke="#991B1B" stroke-width="4"/>
+  <path d="M254 246 L380 246 L380 296 L220 296 Z" fill="#BAE6FD"/>
+  <path d="M398 246 L482 246 C502 246 516 254 532 278 L544 296 L398 296 Z" fill="#BAE6FD"/>
+  <circle cx="268" cy="356" r="48" fill="#0F172A"/>
+  <circle cx="268" cy="356" r="24" fill="#CBD5E1"/>
+  <circle cx="516" cy="356" r="48" fill="#0F172A"/>
+  <circle cx="516" cy="356" r="24" fill="#CBD5E1"/>
+  <rect x="200" y="454" width="368" height="36" rx="18" fill="#0F172A" opacity="0.72"/>
+  <text x="384" y="477" text-anchor="middle" fill="#F8FAFC" font-family="system-ui, sans-serif" font-size="14" font-weight="600">${safeTitle || 'Ilustrasi Kereta IMRAN AI'}</text>
+</svg>`;
+    return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+  }
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="768" height="512" viewBox="0 0 768 512">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
@@ -688,10 +1074,55 @@ async function startServer() {
         return;
       }
       const results = await performLiveWebSearch(query, language);
-      res.json({ results });
+      res.json({ results, fetchedAt: new Date().toISOString() });
     } catch (err) {
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message });
+    }
+  });
+
+  app.post('/api/web/browse', async (req: Request, res: Response) => {
+    try {
+      const { url = '', query = '', language = 'ms' } = req.body as {
+        url?: string;
+        query?: string;
+        language?: string;
+      };
+
+      const rawInput = (url || query).trim();
+      if (!rawInput) {
+        res.status(400).json({ error: 'Sila masukkan URL laman web atau kata kunci carian.' });
+        return;
+      }
+
+      const looksLikeUrl =
+        /^https?:\/\//i.test(rawInput) ||
+        (!rawInput.includes(' ') && /^[a-z0-9-]+(\.[a-z0-9-]+)+(\/.*)?$/i.test(rawInput));
+
+      if (looksLikeUrl && !query.trim()) {
+        const targetUrl = /^https?:\/\//i.test(rawInput) ? rawInput : `https://${rawInput}`;
+        const fetched = await safeFetchPublicPage(targetUrl, 3, 1_500_000);
+        const extracted = extractReadablePageData(fetched.text, fetched.finalUrl, fetched.contentType);
+        res.json({
+          mode: 'page',
+          finalUrl: fetched.finalUrl,
+          statusCode: fetched.statusCode,
+          fetchedAt: new Date().toISOString(),
+          ...extracted,
+        });
+        return;
+      }
+
+      const results = await performLiveWebSearch(rawInput, language);
+      res.json({
+        mode: 'search',
+        query: rawInput,
+        results,
+        fetchedAt: new Date().toISOString(),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal melayari laman web.';
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -707,17 +1138,25 @@ async function startServer() {
       connector = 'auto',
       model,
       interactiveMode = true,
+      tone = 'auto',
+      activePlugins = [],
+      activeSkills = [],
+      activeProject = null,
     } = req.body as {
       history?: ChatHistoryMessage[];
       message?: string;
       attachments?: AttachmentInput[];
       mode?: string;
-      webSearch?: boolean;
+      webSearch?: boolean | 'auto';
       preferredLanguage?: string;
       memories?: Array<{ category: string; content: string }>;
       connector?: ConnectorId;
       model?: string;
       interactiveMode?: boolean;
+      tone?: string;
+      activePlugins?: Array<{ name: string; instruction: string }>;
+      activeSkills?: Array<{ name: string; instruction: string }>;
+      activeProject?: { name: string; goal?: string; instruction?: string } | null;
     };
 
     const registry = getConnectorRegistry();
@@ -740,11 +1179,14 @@ async function startServer() {
     };
 
     try {
-      const hasUrlInPrompt = /https?:\/\/[^\s]+/i.test(message);
+      const shouldBrowse =
+        webSearch === true ||
+        (webSearch !== false && shouldAutoBrowseWeb(message)) ||
+        /https?:\/\/[^\s]+/i.test(message);
 
       let webResults: WebSearchItem[] = [];
-      if (webSearch || hasUrlInPrompt) {
-        sendEvent({ type: 'status', text: 'Sedang mencari maklumat web terkini...' });
+      if (shouldBrowse) {
+        sendEvent({ type: 'status', text: 'Sedang melayari web masa nyata...' });
         webResults = await performLiveWebSearch(message, preferredLanguage);
       }
 
@@ -785,6 +1227,10 @@ async function startServer() {
         preferredLanguage,
         memories,
         interactiveMode,
+        tone,
+        activePlugins: Array.isArray(activePlugins) ? activePlugins : [],
+        activeSkills: Array.isArray(activeSkills) ? activeSkills : [],
+        activeProject: activeProject && activeProject.name ? activeProject : null,
       });
 
       const buildOpenAiMessages = (): OpenAiChatMessage[] => {
@@ -831,18 +1277,54 @@ async function startServer() {
       const candidates: Array<{ connectorId: Exclude<ConnectorId, 'auto'>; model?: string }> =
         safeConnector === 'auto'
           ? getAutoTextCandidates()
-          : safeConnector === 'gemini'
-            ? [
-                { connectorId: 'gemini', model },
-                ...getAutoTextCandidates().filter((c) => c.connectorId !== 'gemini'),
-              ]
-            : [{ connectorId: safeConnector, model }];
+          : [
+              { connectorId: safeConnector, model },
+              ...getAutoTextCandidates().filter((c) => c.connectorId !== safeConnector),
+            ];
 
       let fullText = '';
       let rawBuffer = '';
       let headerResolved = false;
       let extractedTagPrompt: string | null = null;
+      let memoryTagEmitted = false;
       let lastErr: unknown;
+
+      const normalizeMemoryCategory = (catRaw: string): 'keutamaan' | 'konteks' | 'gaya' | 'matlamat' => {
+        const lower = catRaw.trim().toLowerCase();
+        if (lower === 'keutamaan' || lower === 'gaya' || lower === 'matlamat') return lower;
+        return 'konteks';
+      };
+
+      const emitMemoryTagIfValid = (rawBody: string) => {
+        if (memoryTagEmitted) return;
+        const pipeIdx = rawBody.indexOf('|');
+        const category = pipeIdx !== -1 ? normalizeMemoryCategory(rawBody.slice(0, pipeIdx)) : 'konteks';
+        const content = (pipeIdx !== -1 ? rawBody.slice(pipeIdx + 1) : rawBody).trim().slice(0, 280);
+        if (content.length >= 2) {
+          memoryTagEmitted = true;
+          sendEvent({ type: 'memory_saved', category, content });
+        }
+      };
+
+      const stripAndConsumeLeadingTags = (inputText: string): string => {
+        let rest = inputText;
+        for (let guard = 0; guard < 3; guard++) {
+          const imgMatch = rest.match(/^\s*\[\[IMRAN_IMAGE:\s*([\s\S]*?)\]\]\s*/);
+          if (imgMatch) {
+            if (!extractedTagPrompt) extractedTagPrompt = imgMatch[1].trim();
+            rest = rest.slice(imgMatch[0].length);
+            continue;
+          }
+          const memMatch = rest.match(/^\s*\[\[IMRAN_MEMORY:\s*([\s\S]*?)\]\]\s*/);
+          if (memMatch) {
+            emitMemoryTagIfValid(memMatch[1]);
+            rest = rest.slice(memMatch[0].length);
+            continue;
+          }
+          break;
+        }
+        return rest;
+      };
 
       const handleStreamChunk = (chunk: string) => {
         if (headerResolved) {
@@ -851,43 +1333,60 @@ async function startServer() {
           return;
         }
         rawBuffer += chunk;
-        const trimmedStart = rawBuffer.trimStart();
-        if (!trimmedStart.startsWith('[')) {
-          headerResolved = true;
-          fullText += rawBuffer;
-          sendEvent({ type: 'delta', text: rawBuffer });
-          rawBuffer = '';
-          return;
-        }
-        if (trimmedStart.length >= 16 && !trimmedStart.startsWith('[[IMRAN_IMAGE:')) {
-          headerResolved = true;
-          fullText += rawBuffer;
-          sendEvent({ type: 'delta', text: rawBuffer });
-          rawBuffer = '';
-          return;
-        }
-        const tagEndIdx = rawBuffer.indexOf(']]');
-        if (tagEndIdx !== -1) {
-          const tagMatch = rawBuffer.match(/^\s*\[\[IMRAN_IMAGE:\s*([\s\S]*?)\]\]\s*/);
-          headerResolved = true;
-          if (tagMatch) {
-            extractedTagPrompt = tagMatch[1].trim();
-            const rest = rawBuffer.slice(tagMatch[0].length);
-            rawBuffer = '';
-            if (rest) {
-              fullText += rest;
-              sendEvent({ type: 'delta', text: rest });
-            }
-          } else {
+
+        while (true) {
+          const trimmedStart = rawBuffer.trimStart();
+          if (!trimmedStart) return;
+          if (!trimmedStart.startsWith('[')) {
+            headerResolved = true;
             fullText += rawBuffer;
             sendEvent({ type: 'delta', text: rawBuffer });
             rawBuffer = '';
+            return;
           }
-        } else if (rawBuffer.length > 420) {
+          const couldBeImageTag =
+            '[[IMRAN_IMAGE:'.startsWith(trimmedStart.slice(0, 14)) ||
+            trimmedStart.startsWith('[[IMRAN_IMAGE:');
+          const couldBeMemoryTag =
+            '[[IMRAN_MEMORY:'.startsWith(trimmedStart.slice(0, 15)) ||
+            trimmedStart.startsWith('[[IMRAN_MEMORY:');
+          if (!couldBeImageTag && !couldBeMemoryTag) {
+            headerResolved = true;
+            fullText += rawBuffer;
+            sendEvent({ type: 'delta', text: rawBuffer });
+            rawBuffer = '';
+            return;
+          }
+
+          const tagEndIdx = rawBuffer.indexOf(']]');
+          if (tagEndIdx === -1) {
+            if (rawBuffer.length > 480) {
+              headerResolved = true;
+              fullText += rawBuffer;
+              sendEvent({ type: 'delta', text: rawBuffer });
+              rawBuffer = '';
+            }
+            return;
+          }
+
+          const imgMatch = rawBuffer.match(/^\s*\[\[IMRAN_IMAGE:\s*([\s\S]*?)\]\]\s*/);
+          const memMatch = rawBuffer.match(/^\s*\[\[IMRAN_MEMORY:\s*([\s\S]*?)\]\]\s*/);
+          if (imgMatch) {
+            if (!extractedTagPrompt) extractedTagPrompt = imgMatch[1].trim();
+            rawBuffer = rawBuffer.slice(imgMatch[0].length);
+            continue;
+          }
+          if (memMatch) {
+            emitMemoryTagIfValid(memMatch[1]);
+            rawBuffer = rawBuffer.slice(memMatch[0].length);
+            continue;
+          }
+
           headerResolved = true;
           fullText += rawBuffer;
           sendEvent({ type: 'delta', text: rawBuffer });
           rawBuffer = '';
+          return;
         }
       };
 
@@ -929,9 +1428,12 @@ async function startServer() {
 
           if (!headerResolved && rawBuffer) {
             headerResolved = true;
-            fullText += rawBuffer;
-            sendEvent({ type: 'delta', text: rawBuffer });
+            const cleaned = stripAndConsumeLeadingTags(rawBuffer);
             rawBuffer = '';
+            if (cleaned) {
+              fullText += cleaned;
+              sendEvent({ type: 'delta', text: cleaned });
+            }
           }
 
           if (fullText.trim().length > 0 || extractedTagPrompt) {
@@ -942,14 +1444,45 @@ async function startServer() {
           if (fullText.trim().length > 0) {
             break;
           }
-          if (safeConnector !== 'auto' && safeConnector !== 'gemini') {
-            throw err;
-          }
         }
       }
 
-      if (!fullText.trim() && !extractedTagPrompt && lastErr) {
-        throw lastErr;
+      // Guaranteed non-stream retry if stream completed with zero text
+      if (!fullText.trim() && process.env.GEMINI_API_KEY?.trim()) {
+        for (const fallbackModel of ['gemini-3.5-flash-lite', 'gemini-helium'] as const) {
+          try {
+            const input = buildConversationInput(history, message, attachments, webResults);
+            const retryRes = await ai.interactions.create({
+              model: fallbackModel,
+              input: input as never,
+              system_instruction: systemInstruction,
+              store: false,
+            });
+            let retryText = (retryRes.output_text || '').trim();
+            if (!retryText && Array.isArray(retryRes.steps)) {
+              retryText = retryRes.steps
+                .flatMap((s) =>
+                  s.type === 'model_output' && Array.isArray(s.content)
+                    ? s.content
+                        .filter((c): c is { type: 'text'; text: string } => c.type === 'text' && Boolean(c.text))
+                        .map((c) => c.text)
+                    : []
+                )
+                .join('\n')
+                .trim();
+            }
+            if (retryText) {
+              const cleanedRetry = stripAndConsumeLeadingTags(retryText).trim();
+              if (cleanedRetry) {
+                fullText = cleanedRetry;
+                sendEvent({ type: 'delta', text: cleanedRetry });
+                break;
+              }
+            }
+          } catch (retryErr) {
+            lastErr = retryErr;
+          }
+        }
       }
 
       await imagePromise;
@@ -959,6 +1492,29 @@ async function startServer() {
           extractedTagPrompt,
           isAnime ? 'Vibrant Modern Anime Illustration' : 'Cinematic High-Detail Digital Art'
         );
+      }
+
+      // Final safeguard so IMRAN AI NEVER returns an empty response
+      if (!fullText.trim()) {
+        if (imageDispatched) {
+          const caption = `Berikut ialah gambar yang saya hasilkan untuk "${message.trim()}". 🎨 Anda boleh muat turun terus atau simpan ke Studio.`;
+          fullText = caption;
+          sendEvent({ type: 'delta', text: caption });
+        } else if (webResults.length > 0) {
+          const summaryLines = webResults
+            .slice(0, 4)
+            .map((w, idx) => `${idx + 1}. **${w.title}** (${w.source})${w.snippet ? ` — ${w.snippet.slice(0, 180)}` : ''}`)
+            .join('\n');
+          const fallbackWeb = `Berikut ialah maklumat terkini yang saya temui untuk "${message.trim()}":\n\n${summaryLines}`;
+          fullText = fallbackWeb;
+          sendEvent({ type: 'delta', text: fallbackWeb });
+        } else if (lastErr) {
+          throw lastErr;
+        } else {
+          const safeReply = `Saya faham permintaan anda: "${message.trim()}". Maaf, respons terpotong seketika — boleh anda hantar semula atau beri sedikit konteks tambahan supaya saya boleh jawab dengan tepat? 😊`;
+          fullText = safeReply;
+          sendEvent({ type: 'delta', text: safeReply });
+        }
       }
 
       const suggestions =
@@ -1027,10 +1583,11 @@ async function startServer() {
 
   app.post('/api/tts', async (req: Request, res: Response) => {
     try {
-      const { text, voice = 'Kore', language = 'ms' } = req.body as {
+      const { text, voice = 'Kore', language = 'ms', tone = 'auto' } = req.body as {
         text?: string;
         voice?: string;
         language?: string;
+        tone?: string;
       };
 
       if (!text || !text.trim()) {
@@ -1038,11 +1595,18 @@ async function startServer() {
         return;
       }
 
-      const cleanText = text
-        .replace(/```[\s\S]*?```/g, ' ')
-        .replace(/[#*_`>]/g, '')
-        .trim()
+      const speechStyle = resolveSpeechStyle(tone, text);
+      const cleanText = stripEmojisForSpeech(
+        text
+          .replace(/```[\s\S]*?```/g, ' ')
+          .replace(/[#*_`>]/g, '')
+      )
         .slice(0, 2200);
+
+      if (!cleanText) {
+        res.status(400).json({ error: 'Tiada teks yang boleh dibacakan.', code: 'MISSING_TEXT' });
+        return;
+      }
 
       const safeVoice = ALLOWED_VOICES.has(voice) ? voice : 'Kore';
 
@@ -1055,7 +1619,7 @@ async function startServer() {
             annotations: [
               {
                 type: 'speech_metadata',
-                style: 'Clear, natural, warm assistant voice',
+                style: speechStyle,
               },
             ],
           },
@@ -1618,6 +2182,22 @@ Sila jana analisis produktiviti yang jujur berdasarkan data sebenar di atas (jan
       const formatted = formatApiError(err);
       res.status(formatted.status).json({ error: formatted.message, code: formatted.code });
     }
+  });
+
+  app.get('/downloads/imran-ai-assistant.apk', (_req, res) => {
+    const apkCandidates = [
+      path.resolve(__dirname, 'public/downloads/imran-ai-assistant.apk'),
+      path.resolve(__dirname, 'android-assistant-template/imran-ai-assistant.apk'),
+    ];
+    const found = apkCandidates.find((p) => fs.existsSync(p));
+    if (!found) {
+      res.status(404).json({ error: 'Fail APK belum ditemui.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', 'attachment; filename="imran-ai-assistant.apk"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(found);
   });
 
   const httpServer = http.createServer(app);

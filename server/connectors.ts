@@ -762,8 +762,14 @@ export async function generateFreeStudioImage(params: {
     throw new Error(`Pollinations Image API (${resp.status}): ${txt.slice(0, 200)}`);
   }
 
-  const mimeType = resp.headers.get('content-type') || 'image/jpeg';
+  const mimeType = (resp.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+  if (!mimeType.startsWith('image/')) {
+    throw new Error('Pelayan imej tidak memulangkan fail gambar yang sah.');
+  }
   const buf = Buffer.from(await resp.arrayBuffer());
+  if (buf.length < 256) {
+    throw new Error('Fail gambar yang diterima terlalu kecil.');
+  }
   return {
     imageDataUrl: `data:${mimeType};base64,${buf.toString('base64')}`,
     mimeType,

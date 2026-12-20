@@ -7,7 +7,6 @@ import {
   MonitorUp,
   MonitorOff,
   PhoneOff,
-  Minimize2,
   Maximize2,
   Send,
   BookmarkPlus,
@@ -112,6 +111,8 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
   const nextStartTimeRef = useRef<number>(0);
   const activeSourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const micMutedRef = useRef<boolean>(false);
+  const videoModeRef = useRef<'none' | 'camera' | 'screen'>('none');
+  const sessionAttemptRef = useRef<number>(0);
 
   const videoStreamRef = useRef<MediaStream | null>(null);
   const videoElemRef = useRef<HTMLVideoElement | null>(null);
@@ -121,6 +122,10 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
   useEffect(() => {
     micMutedRef.current = isMicMuted;
   }, [isMicMuted]);
+
+  useEffect(() => {
+    videoModeRef.current = videoMode;
+  }, [videoMode]);
 
   const stopVideoStream = () => {
     if (videoIntervalRef.current) {
@@ -151,6 +156,7 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
   };
 
   const stopSession = () => {
+    sessionAttemptRef.current += 1;
     stopVideoStream();
     clearAudioPlayback();
 
@@ -246,13 +252,18 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
   };
 
   const startSession = async () => {
-    if (status !== 'idle') return;
+    if (status !== 'idle' || wsRef.current) return;
+    const attemptId = ++sessionAttemptRef.current;
     setStatus('connecting');
     setTranscripts([]);
     setVoiceActionBanner(null);
 
     try {
       const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (attemptId !== sessionAttemptRef.current) {
+        micStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       micStreamRef.current = micStream;
 
       const inputCtx = new AudioContext({ sampleRate: 16000 });
@@ -306,7 +317,7 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
             const actionData = normalizeDeviceActionPayload(msg.payload);
             let res: { ok: boolean; message: string; torchActive?: boolean };
             if (actionData.action === 'share_screen') {
-              if (videoMode !== 'screen') {
+              if (videoModeRef.current !== 'screen') {
                 await toggleVideoFeed('screen');
               }
               res = {
@@ -520,81 +531,161 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
 
   if (!isOpen) return null;
 
-  // Floating Mini-Assistant Mode
+  // Floating Compact IMRAN AI Live Dock Mode (tetap muncul di bawah walaupun tetingkap utama ditutup)
   if (minimized) {
+    const micGlowing = status === 'live' && !isMicMuted;
     return (
-      <div className="fixed bottom-18 lg:bottom-6 left-4 z-50 w-84 rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111720] shadow-2xl p-3 flex items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-xl accent-soft-bg accent-text flex items-center justify-center shrink-0 ${
-              status === 'live' ? 'ring-2 ring-emerald-500/40' : ''
-            }`}
-          >
-            {isAiSpeaking ? <Volume2 className="w-4 h-4" /> : <Radio className="w-4 h-4" />}
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold text-slate-900 dark:text-white truncate">
-              IMRAN AI Assistant
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-              {status === 'live'
-                ? isAiSpeaking
-                  ? 'Sedang bercakap...'
-                  : isMicMuted
-                    ? 'Mikrofon disenyapkan'
-                    : 'Sedang mendengar...'
-                : 'Pembantu terapung'}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={handleToggleFlashlight}
-            title={torchActive ? 'Matikan lampu suluh' : 'Hidupkan lampu suluh'}
-            aria-label="Lampu suluh"
-            className={`p-2 rounded-lg cursor-pointer ${
-              torchActive
-                ? 'accent-soft-bg accent-text'
-                : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-            }`}
-          >
-            <Flashlight className="w-4 h-4" />
-          </button>
-          {status === 'live' && (
-            <button
-              type="button"
-              onClick={() => setIsMicMuted((m) => !m)}
-              aria-label="Senyapkan mikrofon"
-              className={`p-2 rounded-lg cursor-pointer ${
-                isMicMuted ? 'bg-rose-500/15 text-rose-500' : 'text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {isMicMuted ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-            </button>
-          )}
+      <div className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-1.5rem)] max-w-md rounded-3xl border-2 border-cyan-400/70 bg-[#0A1018]/95 backdrop-blur-md text-white shadow-[0_0_28px_rgba(34,211,238,0.28)] p-3 space-y-2.5">
+        <div className="flex items-center justify-between gap-2.5">
           <button
             type="button"
             onClick={() => setMinimized(false)}
-            aria-label="Besarkan Live Assistant"
-            className="p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0 text-left cursor-pointer"
           >
-            <Maximize2 className="w-4 h-4" />
+            <div
+              className={`relative w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                micGlowing
+                  ? 'bg-emerald-400 text-slate-950 ring-2 ring-cyan-300 shadow-[0_0_16px_rgba(52,211,153,0.7)]'
+                  : 'bg-slate-800 text-emerald-300 ring-1 ring-slate-600'
+              }`}
+            >
+              {isAiSpeaking ? <Volume2 className="w-4 h-4" /> : <Radio className="w-4 h-4" />}
+              {status === 'live' && (
+                <span className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-cyan-300 animate-pulse" />
+              )}
+            </div>
+            <div className="min-w-0">
+              <div className="text-xs font-bold tracking-tight text-white truncate">
+                IMRAN AI Live
+              </div>
+              <div
+                className={`text-[11px] truncate ${
+                  isAiSpeaking
+                    ? 'text-emerald-300'
+                    : micGlowing
+                      ? 'text-cyan-300'
+                      : 'text-slate-400'
+                }`}
+              >
+                {status === 'connecting'
+                  ? 'Menyambung sesi Live...'
+                  : status === 'live'
+                    ? isAiSpeaking
+                      ? 'IMRAN AI sedang bercakap...'
+                      : isMicMuted
+                        ? 'Mic ditutup · Tekan untuk buka'
+                        : 'Mic ON · Sila bercakap atau taip...'
+                    : 'Tekan Mic untuk terus borak Live'}
+              </div>
+            </div>
           </button>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleFlashlight}
+              title={torchActive ? 'Matikan lampu suluh' : 'Hidupkan lampu suluh'}
+              aria-label="Lampu suluh"
+              className={`p-1.5 rounded-xl cursor-pointer ${
+                torchActive
+                  ? 'bg-amber-400/20 text-amber-300'
+                  : 'text-slate-400 hover:text-white hover:bg-slate-800'
+              }`}
+            >
+              <Flashlight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMinimized(false)}
+              title="Buka semula tetingkap penuh"
+              aria-label="Besarkan Live Assistant"
+              className="px-2 py-1 rounded-xl bg-slate-800 hover:bg-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Maximize2 className="w-3 h-3" />
+              <span>Buka</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                stopSession();
+                setMinimized(false);
+                onClose();
+              }}
+              aria-label="Tamatkan Live Assistant"
+              className="p-1.5 rounded-xl text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+            >
+              <PhoneOff className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Bar Voice MIC + Input ringkas + Hantar sentiasa boleh ditekan & menyala */}
+        <form onSubmit={sendQuickLiveText} className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => {
-              stopSession();
-              setMinimized(false);
-              onClose();
+              if (status === 'idle') {
+                setIsMicMuted(false);
+                void startSession();
+              } else {
+                setIsMicMuted((m) => !m);
+              }
             }}
-            aria-label="Tamatkan Live Assistant"
-            className="p-2 rounded-lg text-rose-500 hover:bg-rose-500/10 cursor-pointer"
+            className={`min-h-[40px] px-3.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
+              micGlowing
+                ? 'bg-cyan-400 text-slate-950 ring-2 ring-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.65)]'
+                : status === 'connecting'
+                  ? 'bg-cyan-500/40 text-cyan-100'
+                  : 'bg-emerald-500 text-slate-950 hover:bg-emerald-400'
+            }`}
           >
-            <PhoneOff className="w-4 h-4" />
+            {status === 'connecting' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : isMicMuted && status === 'live' ? (
+              <MicOff className="w-3.5 h-3.5" />
+            ) : (
+              <Mic className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {status === 'connecting'
+                ? 'Live...'
+                : micGlowing
+                  ? 'Mic ON'
+                  : 'Buka Mic'}
+            </span>
           </button>
-        </div>
+
+          <input
+            type="text"
+            value={quickText}
+            onChange={(e) => setQuickText(e.target.value)}
+            placeholder="Bercakap atau taip..."
+            className="flex-1 min-w-0 h-10 px-3 rounded-2xl border border-slate-700 bg-slate-900/90 text-xs text-white placeholder:text-slate-400 outline-none focus:border-cyan-400"
+          />
+
+          <button
+            type="submit"
+            onClick={(e) => {
+              if (!quickText.trim()) {
+                e.preventDefault();
+                if (status === 'idle') {
+                  setIsMicMuted(false);
+                  void startSession();
+                } else {
+                  onNotify('Mic sedang aktif — sila bercakap atau taip mesej untuk Hantar.');
+                }
+              }
+            }}
+            className={`min-h-[40px] px-3.5 rounded-2xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-all cursor-pointer ${
+              quickText.trim() || micGlowing
+                ? 'bg-emerald-400 text-slate-950 ring-2 ring-emerald-200 shadow-[0_0_16px_rgba(52,211,153,0.6)] hover:bg-emerald-300'
+                : 'bg-emerald-600 text-white hover:bg-emerald-500'
+            }`}
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Hantar</span>
+          </button>
+        </form>
       </div>
     );
   }
@@ -631,12 +722,18 @@ export const LiveAssistantModal: React.FC<LiveAssistantModalProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setMinimized(true)}
-              title="Kecilkan sebagai pembantu terapung"
-              className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium inline-flex items-center gap-1 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              onClick={() => {
+                setMinimized(true);
+                if (status === 'idle') {
+                  setIsMicMuted(false);
+                  void startSession();
+                }
+              }}
+              title="Tutup tetingkap & kekal Live di bar bawah"
+              className="px-2.5 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1 cursor-pointer shadow-[0_0_12px_rgba(34,211,238,0.45)]"
             >
-              <Minimize2 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Apung</span>
+              <Radio className="w-3.5 h-3.5" />
+              <span>Live</span>
             </button>
             <button
               type="button"

@@ -21,17 +21,32 @@ import {
   Radio,
   Workflow,
   BarChart3,
+  Globe,
+  Puzzle,
+  FolderKanban,
+  Bell,
 } from 'lucide-react';
 import { ChatMode, Conversation, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 
-export type ActiveNavView = 'chat' | 'studio' | 'workflows' | 'tools' | 'memory' | 'insights';
+export type ActiveNavView =
+  | 'chat'
+  | 'browser'
+  | 'studio'
+  | 'workflows'
+  | 'tools'
+  | 'memory'
+  | 'insights'
+  | 'extensions';
 
 interface SidebarProps {
   isOpen: boolean;
   onClose: () => void;
   activeView: ActiveNavView;
+  activeHubTab?: 'plugins' | 'skills' | 'projects' | 'notifications';
   onChangeView: (view: ActiveNavView) => void;
+  onOpenHubTab?: (tab: 'plugins' | 'skills' | 'projects' | 'notifications') => void;
+  unreadNotifications?: number;
   conversations: Conversation[];
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
@@ -63,7 +78,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   isOpen,
   onClose,
   activeView,
+  activeHubTab,
   onChangeView,
+  onOpenHubTab,
+  unreadNotifications = 0,
   conversations,
   activeConversationId,
   onSelectConversation,
@@ -283,6 +301,83 @@ export const Sidebar: React.FC<SidebarProps> = ({
             >
               <BarChart3 className="w-3.5 h-3.5 shrink-0" />
               <span>Wawasan</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenHubTab) {
+                  onOpenHubTab('plugins');
+                } else {
+                  onChangeView('extensions');
+                }
+                onClose();
+              }}
+              className={`min-h-[34px] px-1.5 py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                activeView === 'extensions' && (activeHubTab === 'plugins' || activeHubTab === 'skills')
+                  ? 'bg-white dark:bg-[#0F141B] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Puzzle className="w-3.5 h-3.5 shrink-0" />
+              <span>Plugins</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenHubTab) {
+                  onOpenHubTab('projects');
+                } else {
+                  onChangeView('extensions');
+                }
+                onClose();
+              }}
+              className={`min-h-[34px] px-1.5 py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                activeView === 'extensions' && activeHubTab === 'projects'
+                  ? 'bg-white dark:bg-[#0F141B] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <FolderKanban className="w-3.5 h-3.5 shrink-0" />
+              <span>Projek</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenHubTab) {
+                  onOpenHubTab('notifications');
+                } else {
+                  onChangeView('extensions');
+                }
+                onClose();
+              }}
+              className={`relative min-h-[34px] px-1.5 py-1.5 rounded-lg text-[10px] font-medium flex items-center justify-center gap-1 transition-colors cursor-pointer whitespace-nowrap ${
+                activeView === 'extensions' && activeHubTab === 'notifications'
+                  ? 'bg-white dark:bg-[#0F141B] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Bell className="w-3.5 h-3.5 shrink-0" />
+              <span>Notif</span>
+              {unreadNotifications > 0 && (
+                <span className="ml-0.5 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold leading-tight">
+                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onChangeView('browser');
+                onClose();
+              }}
+              className={`col-span-3 min-h-[34px] px-2 py-1.5 rounded-lg text-[11px] font-medium flex items-center justify-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                activeView === 'browser'
+                  ? 'bg-white dark:bg-[#0F141B] text-slate-900 dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5 shrink-0" />
+              <span>Pelayar Web Masa Nyata</span>
             </button>
           </nav>
         </div>
@@ -523,7 +618,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               className="w-full min-h-[42px] px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#161D27] hover:bg-slate-100 dark:hover:bg-slate-800 text-xs font-medium text-slate-800 dark:text-slate-200 flex items-center justify-center gap-2 transition-colors cursor-pointer"
             >
               <LogIn className="w-4 h-4 accent-text" />
-              <span>Log Masuk & Segerak Akaun</span>
+              <span>Log Masuk / Daftar</span>
             </button>
           )}
 

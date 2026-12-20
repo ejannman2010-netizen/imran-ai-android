@@ -16,6 +16,7 @@ export type ConnectorId =
   | 'custom';
 export type PreferredLanguage = 'ms' | 'en';
 export type VoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
+export type ChatTone = 'auto' | 'santai' | 'gembira' | 'gelak' | 'serius' | 'sedih';
 export type ChatMode = 'chat' | 'research' | 'learning' | 'game' | 'tools';
 export type MessageFeedback = 'none' | 'like' | 'dislike';
 export type MemoryCategory = 'keutamaan' | 'konteks' | 'gaya' | 'matlamat';
@@ -80,6 +81,7 @@ export interface Conversation {
   model: string;
   mode: ChatMode;
   isPinned?: boolean;
+  projectId?: string;
   messageCount: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -120,6 +122,12 @@ export interface StudioCreationRecord {
   updatedAtMs: number;
 }
 
+export interface SavedMemoryNotice {
+  id: string;
+  category: MemoryCategory;
+  content: string;
+}
+
 export interface ChatMessage {
   id: string;
   ownerId: string;
@@ -128,6 +136,7 @@ export interface ChatMessage {
   content: string;
   imageUrl?: string;
   imagePrompt?: string;
+  savedMemory?: SavedMemoryNotice;
   attachmentNames: string[];
   sourceUrls: string[];
   suggestions: string[];
@@ -340,4 +349,58 @@ export interface PromptTemplate {
   createdAtMs: number;
   updatedAtMs: number;
 }
+
+export interface PluginRecord {
+  id: string;
+  name: string;
+  description: string;
+  instruction: string;
+  enabled: boolean;
+  builtIn?: boolean;
+  createdAtMs: number;
+}
+
+export interface SkillRecord {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  instruction: string;
+  starterPrompt: string;
+  enabled: boolean;
+  builtIn?: boolean;
+  createdAtMs: number;
+}
+
+export type ProjectColor = 'emerald' | 'sky' | 'amber' | 'rose' | 'violet';
+
+export interface ProjectRecord {
+  id: string;
+  name: string;
+  description: string;
+  goal: string;
+  instruction: string;
+  color: ProjectColor;
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
+export type AppNotificationKind = 'memory' | 'project' | 'push' | 'ai' | 'system';
+
+export interface AppNotificationRecord {
+  id: string;
+  title: string;
+  body: string;
+  kind: AppNotificationKind;
+  read: boolean;
+  createdAtMs: number;
+}
+
+export interface NotificationPrefs {
+  pushEnabled: boolean;
+  notifyOnMemorySaved: boolean;
+  notifyOnProjectEvent: boolean;
+  notifyOnAiReply: boolean;
+}
+
 

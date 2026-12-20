@@ -20,6 +20,7 @@ import {
   Check,
   Radio,
   Flashlight,
+  Download,
 } from 'lucide-react';
 import {
   AccentColor,
@@ -105,7 +106,19 @@ const ANDROID_TEMPLATE_SNIPPETS: Record<
 <service
     android:name=".ImranVoiceInteractionSessionService"
     android:exported="true"
-    android:permission="android.permission.BIND_VOICE_INTERACTION" />`,
+    android:permission="android.permission.BIND_VOICE_INTERACTION" />
+
+<service
+    android:name=".ImranRecognitionService"
+    android:exported="true">
+    <meta-data
+        android:name="android.speech"
+        android:resource="@xml/recognition_service" />
+    <intent-filter>
+        <action android:name="android.speech.RecognitionService" />
+        <category android:name="android.intent.category.DEFAULT" />
+    </intent-filter>
+</service>`,
   },
   xml: {
     title: 'voice_interaction_service.xml',
@@ -113,7 +126,8 @@ const ANDROID_TEMPLATE_SNIPPETS: Record<
     code: `<?xml version="1.0" encoding="utf-8"?>
 <voice-interaction-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:sessionService="com.imranai.assistant.ImranVoiceInteractionSessionService"
-    android:recognitionService="com.imranai.assistant.ImranVoiceInteractionService"
+    android:recognitionService="com.imranai.assistant.ImranRecognitionService"
+    android:settingsActivity="com.imranai.assistant.MainActivity"
     android:supportsAssist="true"
     android:supportsLaunchVoiceAssistFromKeyguard="true"
     android:supportsLocalInteraction="true" />`,
@@ -324,7 +338,7 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
                       <div className="min-w-0">
                         <div className="text-sm font-semibold truncate">{userProfile.displayName}</div>
                         <div className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                          {userProfile.email} · Disegerakkan ke Awan
+                          {userProfile.email}
                         </div>
                       </div>
                     </div>
@@ -365,7 +379,7 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
                 <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0D131B] space-y-3">
                   <h3 className="text-sm font-semibold">Daftar atau Log Masuk Akaun</h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Log masuk dengan akaun Google anda untuk menyegerakkan sejarah perbualan, rekod fail, memori peribadi, buku nota, dan tetapan tema merentas peranti secara selamat.
+                    Log masuk atau daftar akaun menggunakan Google. Tiada penyegerakan tambahan diperlukan — aplikasi boleh terus digunakan dalam talian dan luar talian.
                   </p>
                   <button
                     type="button"
@@ -927,8 +941,18 @@ export const SettingsAccountModal: React.FC<SettingsAccountModalProps> = ({
                     Projek Natif Android Default Digital Assistant (Kotlin / Android 10+)
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Untuk menjadikan IMRAN AI pembantu sistem (butang kuasa / gesture sudut pada Xiaomi 11T MIUI, HyperOS &amp; Google Pixel), kami telah menyediakan kod sumber Android Studio yang lengkap dalam folder <code className="px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 font-mono">android-assistant-template/</code>.
+                    Pelayar web dan PWA tidak dibenarkan mendaftar terus dalam senarai <em>Default Digital Assistant</em> Android. Pasang APK natif IMRAN AI (v2.4.0 — <strong>2 togol Quick Settings berasingan</strong>: <em>IMRAN AI</em> untuk buka aplikasi utama &amp; <em>IMRAN AI Assistant</em> untuk aktifkan pembantu digital suara / VoiceInteractionService, butang Live tetingkap terapung bar kompak bawah dengan Mic &amp; Hantar menyala, memori automatik dengan kad &ldquo;Memori Disimpan&rdquo;, log masuk pantas, Plugins, Skills, Projek, Push Notifikasi teks natif Android, mod dalam talian &amp; luar talian, jana gambar terus dalam chat, tekan &amp; tahan 2 saat untuk Edit/Salin/Kongsi prompt, Pelayar Web Masa Nyata [Auto Web], mood ekspresif &amp; emoji, Kongsi Skrin &amp; Kamera langsung, serta 5 pilihan suara rasmi IMRAN AI) di bawah.
                   </p>
+                  <div className="pt-2">
+                    <a
+                      href="/downloads/imran-ai-assistant.apk"
+                      download="imran-ai-assistant.apk"
+                      className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold text-white accent-bg inline-flex items-center gap-2 hover:opacity-95"
+                    >
+                      <Download className="w-4 h-4" />
+                      <span>Muat Turun APK Pembantu Digital (Xiaomi 11T / Android 14)</span>
+                    </a>
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-1.5">

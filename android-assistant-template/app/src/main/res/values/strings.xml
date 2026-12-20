@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">IMRAN AI</string>
+    <string name="assistant_service_label">IMRAN AI</string>
+    <string name="recognition_service_label">Pengecaman Suara IMRAN AI</string>
+
+    <!-- Togol Quick Settings 1: Aplikasi Utama IMRAN AI -->
+    <string name="qs_tile_app_label">IMRAN AI</string>
+    <string name="qs_tile_app_subtitle">Buka aplikasi</string>
+    <string name="qs_tile_app_content_desc">Buka aplikasi IMRAN AI</string>
+
+    <!-- Togol Quick Settings 2: Pembantu Digital IMRAN AI -->
+    <string name="qs_tile_assistant_label">IMRAN AI Assistant</string>
+    <string name="qs_tile_assistant_active">Suara aktif</string>
+    <string name="qs_tile_assistant_setup">Suara &amp; Lalai</string>
+    <string name="qs_tile_assistant_desc_active">Aktifkan pembantu digital suara IMRAN AI</string>
+    <string name="qs_tile_assistant_desc_setup">Buka pembantu suara IMRAN AI dan tetapan pembantu lalai</string>
+</resources>

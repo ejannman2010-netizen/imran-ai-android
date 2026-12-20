@@ -98,9 +98,26 @@
   animation: messageReveal 220ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes holdProgress {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}
+
+.animate-hold-2s {
+  animation: holdProgress 2000ms linear forwards;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-message-reveal {
     animation: none;
+  }
+  .animate-hold-2s {
+    animation: none;
+    width: 100%;
   }
 }
 

@@ -6,6 +6,7 @@ import {
   Mic,
   MicOff,
   Globe,
+  ExternalLink,
   ThumbsUp,
   ThumbsDown,
   Copy,
@@ -33,11 +34,17 @@ import {
   ChevronDown,
   Download,
   MonitorUp,
+  Pencil,
+  Brain,
+  Bell,
+  FolderKanban,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   AttachmentPayload,
   ChatMessage,
   ChatMode,
+  ChatTone,
   ConnectorId,
   ConnectorInfo,
   DensityPref,
@@ -73,6 +80,7 @@ interface ChatWorkspaceProps {
   fontSize: FontSizePref;
   density: DensityPref;
   onSendMessage: (text: string, attachments: AttachmentPayload[], overrideMode?: ChatMode) => void;
+  onEditUserMessage?: (msgId: string, newText: string) => void;
   onRegenerateMessage: (assistantMsgId: string) => void;
   onDeleteMessage: (msgId: string) => void;
   onFeedbackMessage: (msgId: string, feedback: MessageFeedback) => void;
@@ -83,10 +91,23 @@ interface ChatWorkspaceProps {
   onToggleQuickTheme: () => void;
   interactiveMode: boolean;
   onToggleInteractiveMode: () => void;
+  chatTone: ChatTone;
+  onChangeChatTone: (tone: ChatTone) => void;
+  onOpenWebBrowser?: () => void;
   onOpenLiveAssistant: () => void;
   onSaveInteractiveNote: (title: string, content: string, category: NoteCategory) => void;
   onSaveImageToStudio?: (title: string, imageUrl: string, prompt: string) => void;
   onOpenInWebStudio: (title: string, html: string) => void;
+  unreadNotifications?: number;
+  onOpenNotifications?: () => void;
+  activeProjectName?: string | null;
+  onClearActiveProject?: () => void;
+  onOpenMemory?: () => void;
+  onDeleteSavedMemory?: (memoryId: string) => void;
+  memoryEnabled?: boolean;
+  onToggleMemoryEnabled?: () => void;
+  pushEnabled?: boolean;
+  onTogglePushEnabled?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -100,6 +121,15 @@ const MODE_LABELS: Record<ChatMode, string> = {
   game: 'Permainan Chat',
   tools: 'Alat Pintar',
 };
+
+const TONE_OPTIONS: Array<{ id: ChatTone; label: string }> = [
+  { id: 'auto', label: 'Auto' },
+  { id: 'santai', label: 'Santai 😊' },
+  { id: 'gembira', label: 'Gembira 😄' },
+  { id: 'gelak', label: 'Gelak 😂' },
+  { id: 'serius', label: 'Serius 🎯' },
+  { id: 'sedih', label: 'Sedih 😢' },
+];
 
 export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onOpenSidebar,
@@ -122,6 +152,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   fontSize,
   density,
   onSendMessage,
+  onEditUserMessage,
   onRegenerateMessage,
   onDeleteMessage,
   onFeedbackMessage,
@@ -132,21 +163,96 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
   onToggleQuickTheme,
   interactiveMode,
   onToggleInteractiveMode,
+  chatTone,
+  onChangeChatTone,
+  onOpenWebBrowser,
   onOpenLiveAssistant,
   onSaveInteractiveNote,
   onSaveImageToStudio,
   onOpenInWebStudio,
+  unreadNotifications = 0,
+  onOpenNotifications,
+  activeProjectName,
+  onClearActiveProject,
+  onOpenMemory,
+  onDeleteSavedMemory,
+  memoryEnabled = true,
+  onToggleMemoryEnabled,
+  pushEnabled = false,
+  onTogglePushEnabled,
   onNotify,
 }) => {
   const [inputText, setInputText] = useState('');
   const [attachments, setAttachments] = useState<AttachmentPayload[]>([]);
   const [isDragging, setIsDragging] = useState(false);
+  const [pressingMsgId, setPressingMsgId] = useState<string | null>(null);
+  const [promptMenuMsg, setPromptMenuMsg] = useState<ChatMessage | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingDraft, setEditingDraft] = useState('');
+  const longPressTimerRef = useRef<number | null>(null);
+  const pressStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pressStartPosRef.current = null;
+    setPressingMsgId(null);
+  };
+
+  const startLongPress = (msg: ChatMessage, clientX: number, clientY: number) => {
+    if (editingMsgId === msg.id) return;
+    cancelLongPress();
+    pressStartPosRef.current = { x: clientX, y: clientY };
+    setPressingMsgId(msg.id);
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      pressStartPosRef.current = null;
+      setPressingMsgId(null);
+      try {
+        navigator.vibrate?.(35);
+      } catch {
+        // ignore vibrate errors
+      }
+      setPromptMenuMsg(msg);
+    }, 2000);
+  };
+
+  const checkLongPressMove = (clientX: number, clientY: number) => {
+    if (!pressStartPosRef.current) return;
+    const dx = Math.abs(clientX - pressStartPosRef.current.x);
+    const dy = Math.abs(clientY - pressStartPosRef.current.y);
+    if (dx > 12 || dy > 12) {
+      cancelLongPress();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [playingMsgId, setPlayingMsgId] = useState<string | null>(null);
   const [heroError, setHeroError] = useState(false);
   const [connectorMenuOpen, setConnectorMenuOpen] = useState(false);
+  const [toggleMenuOpen, setToggleMenuOpen] = useState(false);
+  const [autoSpeakReplies, setAutoSpeakReplies] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('imran_auto_speak') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const wasStreamingRef = useRef(false);
+  const lastAutoSpokenMsgIdRef = useRef<string | null>(
+    messages.length > 0 ? messages[messages.length - 1].id : null
+  );
 
   const activeConnObj = connectors.find((c) => c.id === activeConnector);
   const activeConnLabel = activeConnObj
@@ -350,6 +456,7 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           text: msg.content,
           voice: voiceName,
           language: preferredLanguage,
+          tone: chatTone,
         }),
       });
       const data = await resp.json();
@@ -365,6 +472,101 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       onNotify(err instanceof Error ? err.message : 'Gagal memainkan suara AI.');
     }
   };
+
+  useEffect(() => {
+    const finishedStreaming = wasStreamingRef.current && !isStreaming;
+    wasStreamingRef.current = isStreaming;
+    if (!finishedStreaming || !autoSpeakReplies) return;
+    const lastMsg = messages[messages.length - 1];
+    if (!lastMsg || lastMsg.role !== 'assistant' || !lastMsg.content.trim()) return;
+    if (lastMsg.id === lastAutoSpokenMsgIdRef.current) return;
+    lastAutoSpokenMsgIdRef.current = lastMsg.id;
+    void handleSpeakMessage(lastMsg);
+  }, [isStreaming, messages, autoSpeakReplies]);
+
+  const handleToggleAutoSpeak = () => {
+    setAutoSpeakReplies((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('imran_auto_speak', String(next));
+      } catch {
+        // ignore storage errors
+      }
+      if (!next && playingMsgId) {
+        audioPlayerRef.current?.pause();
+        setPlayingMsgId(null);
+      }
+      onNotify(next ? 'Suara Balasan Automatik: ON' : 'Suara Balasan Automatik: OFF');
+      return next;
+    });
+  };
+
+  const quickToggleItems: Array<{
+    id: string;
+    label: string;
+    desc: string;
+    checked: boolean;
+    onToggle: () => void;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'web',
+      label: 'Carian Web Langsung',
+      desc: 'Cari maklumat masa nyata',
+      checked: webSearch,
+      onToggle: onToggleWebSearch,
+      icon: Globe,
+    },
+    ...(onToggleMemoryEnabled
+      ? [
+          {
+            id: 'memory',
+            label: 'Memori Jangka Panjang',
+            desc: 'Simpan & ingat info penting',
+            checked: memoryEnabled,
+            onToggle: onToggleMemoryEnabled,
+            icon: Brain,
+          },
+        ]
+      : []),
+    {
+      id: 'auto_tts',
+      label: 'Suara Balasan Automatik',
+      desc: 'Baca jawapan AI secara automatik',
+      checked: autoSpeakReplies,
+      onToggle: handleToggleAutoSpeak,
+      icon: Volume2,
+    },
+    {
+      id: 'interactive',
+      label: 'UI Interaktif Dalam Chat',
+      desc: 'Kad pilihan & butang interaktif',
+      checked: interactiveMode,
+      onToggle: onToggleInteractiveMode,
+      icon: LayoutGrid,
+    },
+    ...(onTogglePushEnabled
+      ? [
+          {
+            id: 'push',
+            label: 'Push Notifikasi Teks',
+            desc: 'Hantar notifikasi mesej penting',
+            checked: pushEnabled,
+            onToggle: onTogglePushEnabled,
+            icon: Bell,
+          },
+        ]
+      : []),
+    {
+      id: 'theme',
+      label: 'Mod Gelap',
+      desc: themeMode === 'light' ? 'Tukar ke paparan gelap' : 'Paparan gelap sedang aktif',
+      checked: themeMode !== 'light',
+      onToggle: onToggleQuickTheme,
+      icon: themeMode === 'light' ? Sun : Moon,
+    },
+  ];
+  const activeToggleCount = quickToggleItems.filter((item) => item.checked).length;
 
   const handleCopy = async (msg: ChatMessage) => {
     await navigator.clipboard.writeText(msg.content);
@@ -454,6 +656,22 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <h1 className="text-sm lg:text-base font-semibold text-slate-900 dark:text-white truncate">
             {conversationTitle}
           </h1>
+          {activeProjectName && (
+            <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/12 border border-emerald-500/30 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0 max-w-[160px]">
+              <FolderKanban className="w-3 h-3 shrink-0" />
+              <span className="truncate">{activeProjectName}</span>
+              {onClearActiveProject && (
+                <button
+                  type="button"
+                  onClick={onClearActiveProject}
+                  aria-label="Tutup projek aktif"
+                  className="hover:text-rose-500 cursor-pointer shrink-0"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </span>
+          )}
         </div>
 
         <div className="hidden xl:flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#161D27]">
@@ -476,6 +694,23 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
         <div className="flex items-center gap-2 shrink-0">
           <PWAInstallButton variant="compact" onNotify={onNotify} />
 
+          {onOpenNotifications && (
+            <button
+              type="button"
+              onClick={onOpenNotifications}
+              title="Pusat Notifikasi & Push Teks"
+              aria-label="Buka Notifikasi"
+              className="relative min-h-[38px] min-w-[38px] flex items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
+            >
+              <Bell className="w-4 h-4" />
+              {unreadNotifications > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center">
+                  {unreadNotifications > 9 ? '9+' : unreadNotifications}
+                </span>
+              )}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onOpenLiveAssistant}
@@ -489,7 +724,10 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           <div className="relative">
             <button
               type="button"
-              onClick={() => setConnectorMenuOpen((v) => !v)}
+              onClick={() => {
+                setToggleMenuOpen(false);
+                setConnectorMenuOpen((v) => !v);
+              }}
               title="Pilih Penyambung AI & Model Percuma"
               className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -570,8 +808,21 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
             }`}
           >
             <Globe className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden md:inline">Carian Web</span>
+            <span className="hidden md:inline">{webSearch ? 'Web ON' : 'Auto Web'}</span>
           </button>
+
+          {onOpenWebBrowser && (
+            <button
+              type="button"
+              onClick={onOpenWebBrowser}
+              title="Buka Pelayar Web Masa Nyata"
+              aria-label="Pelayar Web"
+              className="min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">Pelayar</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -581,6 +832,107 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           >
             {themeMode === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4" />}
           </button>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                setConnectorMenuOpen(false);
+                setToggleMenuOpen((v) => !v);
+              }}
+              aria-expanded={toggleMenuOpen}
+              aria-label="Buka Suis Pantas IMRAN AI"
+              title="Suis Pantas IMRAN AI"
+              className={`min-h-[38px] px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                toggleMenuOpen
+                  ? 'accent-border accent-soft-bg accent-text'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+              <span className="hidden md:inline">Suis</span>
+              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 leading-none">
+                {activeToggleCount}
+              </span>
+            </button>
+
+            {toggleMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setToggleMenuOpen(false)}
+                  aria-hidden="true"
+                />
+                <div
+                  role="dialog"
+                  aria-label="Suis Pantas IMRAN AI"
+                  className="absolute right-0 top-full mt-1.5 z-40 w-72 sm:w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111720] shadow-xl p-2.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between px-1.5 py-0.5 border-b border-slate-100 dark:border-slate-800 pb-2">
+                    <div>
+                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        Suis Pantas IMRAN AI
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Hidupkan atau matikan ciri dengan serta-merta
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-md accent-soft-bg accent-text shrink-0">
+                      {activeToggleCount}/{quickToggleItems.length} ON
+                    </span>
+                  </div>
+
+                  <div className="space-y-1">
+                    {quickToggleItems.map((item) => {
+                      const Icon = item.icon;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="switch"
+                          aria-checked={item.checked}
+                          onClick={item.onToggle}
+                          className="w-full px-2 py-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800/70 transition-colors flex items-center justify-between gap-3 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span
+                              className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 transition-colors ${
+                                item.checked
+                                  ? 'accent-soft-bg accent-text'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              <Icon className="w-4 h-4" />
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                                {item.label}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                                {item.desc}
+                              </div>
+                            </div>
+                          </div>
+                          <span
+                            aria-hidden="true"
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors duration-200 ${
+                              item.checked ? 'accent-bg' : 'bg-slate-300 dark:bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition-transform duration-200 ${
+                                item.checked ? 'translate-x-5.5' : 'translate-x-1'
+                              }`}
+                            />
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </header>
 
@@ -676,14 +1028,90 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                   }`}
                 >
                   {isUser ? (
-                    <div className="max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-tr-sm px-4 py-3 bg-slate-900 dark:bg-[#1A2330] text-white space-y-2">
-                      {msg.attachmentNames.length > 0 && (
-                        <div className="text-xs text-slate-300 pb-1 border-b border-white/10">
-                          Lampiran: {msg.attachmentNames.join(' · ')}
+                    editingMsgId === msg.id ? (
+                      <div className="w-full max-w-[92%] sm:max-w-[82%] rounded-2xl border accent-border bg-white dark:bg-[#131A24] p-3.5 space-y-2.5 shadow-md">
+                        <div className="text-[11px] font-semibold accent-text">
+                          Edit Prompt &amp; Hantar Semula
                         </div>
-                      )}
-                      <p className={`${textSizeClass} leading-relaxed whitespace-pre-wrap`}>{msg.content}</p>
-                    </div>
+                        <textarea
+                          rows={3}
+                          value={editingDraft}
+                          onChange={(e) => setEditingDraft(e.target.value)}
+                          autoFocus
+                          className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-[#0D131B] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 outline-none resize-y"
+                        />
+                        <div className="flex items-center justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMsgId(null);
+                              setEditingDraft('');
+                            }}
+                            className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!editingDraft.trim() || isStreaming}
+                            onClick={() => {
+                              const cleaned = editingDraft.trim();
+                              if (!cleaned) return;
+                              setEditingMsgId(null);
+                              setEditingDraft('');
+                              if (onEditUserMessage) {
+                                onEditUserMessage(msg.id, cleaned);
+                              } else {
+                                onSendMessage(cleaned, []);
+                              }
+                            }}
+                            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white accent-bg disabled:opacity-40 inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Simpan &amp; Hantar</span>
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        title="Tekan & tahan 2 saat untuk Edit, Salin, atau Kongsi prompt"
+                        onTouchStart={(e) => {
+                          const t = e.touches[0];
+                          if (t) startLongPress(msg, t.clientX, t.clientY);
+                        }}
+                        onTouchMove={(e) => {
+                          const t = e.touches[0];
+                          if (t) checkLongPressMove(t.clientX, t.clientY);
+                        }}
+                        onTouchEnd={cancelLongPress}
+                        onTouchCancel={cancelLongPress}
+                        onMouseDown={(e) => {
+                          if (e.button === 0) startLongPress(msg, e.clientX, e.clientY);
+                        }}
+                        onMouseMove={(e) => checkLongPressMove(e.clientX, e.clientY)}
+                        onMouseUp={cancelLongPress}
+                        onMouseLeave={cancelLongPress}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          setPromptMenuMsg(msg);
+                        }}
+                        className={`relative overflow-hidden select-none max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-tr-sm px-4 py-3 bg-slate-900 dark:bg-[#1A2330] text-white space-y-2 transition-transform cursor-pointer ${
+                          pressingMsgId === msg.id ? 'scale-[0.985] ring-2 ring-emerald-400/70' : ''
+                        }`}
+                      >
+                        {msg.attachmentNames.length > 0 && (
+                          <div className="text-xs text-slate-300 pb-1 border-b border-white/10">
+                            Lampiran: {msg.attachmentNames.join(' · ')}
+                          </div>
+                        )}
+                        <p className={`${textSizeClass} leading-relaxed whitespace-pre-wrap`}>{msg.content}</p>
+                        {pressingMsgId === msg.id && (
+                          <div className="absolute bottom-0 left-0 h-1 bg-emerald-400 animate-hold-2s" />
+                        )}
+                      </div>
+                    )
                   ) : (
                     <div className="w-full space-y-2.5">
                       <div className="flex items-center gap-2.5">
@@ -699,6 +1127,49 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
                       </div>
 
                       <div className={`pl-0 sm:pl-8.5 space-y-3 ${textSizeClass}`}>
+                        {msg.savedMemory && (
+                          <div className="max-w-lg rounded-2xl border border-violet-500/35 bg-violet-500/10 dark:bg-violet-950/30 p-3 flex items-start justify-between gap-3">
+                            <div className="flex items-start gap-2.5 min-w-0">
+                              <div className="w-8 h-8 rounded-xl bg-violet-500/20 text-violet-700 dark:text-violet-300 flex items-center justify-center shrink-0">
+                                <Brain className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-bold text-violet-800 dark:text-violet-200">
+                                    Memori Disimpan
+                                  </span>
+                                  <span className="px-1.5 py-0.5 rounded-md bg-violet-500/20 text-[10px] font-semibold uppercase text-violet-700 dark:text-violet-300">
+                                    {msg.savedMemory.category}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-700 dark:text-slate-200 mt-0.5 break-words">
+                                  {msg.savedMemory.content}
+                                </p>
+                                <div className="flex items-center gap-2 mt-2">
+                                  {onOpenMemory && (
+                                    <button
+                                      type="button"
+                                      onClick={onOpenMemory}
+                                      className="text-[11px] font-semibold text-violet-700 dark:text-violet-300 hover:underline cursor-pointer"
+                                    >
+                                      Lihat Semua Memori
+                                    </button>
+                                  )}
+                                  {onDeleteSavedMemory && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteSavedMemory(msg.savedMemory!.id)}
+                                      className="text-[11px] font-medium text-rose-500 hover:underline cursor-pointer"
+                                    >
+                                      Padam
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        )}
+
                         {msg.imageUrl && (
                           <div className="max-w-md rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#111720]">
                             <img
@@ -954,6 +1425,28 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
       {/* Bottom Message Composer */}
       <div className="px-4 lg:px-8 pb-4 pt-2 border-t border-slate-200 dark:border-slate-800/80 bg-white/80 dark:bg-[#0F141B]/90 backdrop-blur-md shrink-0">
         <form onSubmit={handleSubmit} className="max-w-3xl mx-auto space-y-2.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 shrink-0 pr-0.5">
+              Mood:
+            </span>
+            {TONE_OPTIONS.map((opt) => {
+              const active = chatTone === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onChangeChatTone(opt.id)}
+                  className={`min-h-[28px] px-2.5 rounded-full text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer border ${
+                    active
+                      ? 'accent-bg text-white border-transparent'
+                      : 'bg-slate-50 dark:bg-[#131A24] text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700/80 hover:border-slate-400 dark:hover:border-slate-500'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
           {attachments.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {attachments.map((att) => (
@@ -1091,6 +1584,86 @@ export const ChatWorkspace: React.FC<ChatWorkspaceProps> = ({
           </div>
         </form>
       </div>
+
+      {/* 2-Second Long-Press Action Menu for Sent User Prompts */}
+      {promptMenuMsg && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-4"
+          onClick={() => setPromptMenuMsg(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Pilihan prompt mesej"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111720] shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 space-y-1">
+              <div className="text-xs font-semibold text-slate-900 dark:text-white">
+                Tindakan Prompt Anda
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-2 whitespace-pre-wrap">
+                {promptMenuMsg.content}
+              </p>
+            </div>
+
+            <div className="p-2 space-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = promptMenuMsg;
+                  setPromptMenuMsg(null);
+                  setEditingMsgId(target.id);
+                  setEditingDraft(target.content);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-left text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-3 cursor-pointer"
+              >
+                <Pencil className="w-4 h-4 accent-text shrink-0" />
+                <span>Edit Prompt</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={async () => {
+                  const target = promptMenuMsg;
+                  setPromptMenuMsg(null);
+                  try {
+                    await navigator.clipboard.writeText(target.content);
+                    onNotify('Prompt telah disalin ke papan keratan.');
+                  } catch {
+                    onNotify('Gagal menyalin prompt.');
+                  }
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-left text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-3 cursor-pointer"
+              >
+                <Copy className="w-4 h-4 accent-text shrink-0" />
+                <span>Salin Prompt</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const target = promptMenuMsg;
+                  setPromptMenuMsg(null);
+                  onShareMessage(target);
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl text-left text-sm font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-3 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4 accent-text shrink-0" />
+                <span>Kongsi Prompt</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setPromptMenuMsg(null)}
+                className="w-full min-h-[40px] px-3.5 py-2 rounded-xl text-center text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

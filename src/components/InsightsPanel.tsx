@@ -729,7 +729,7 @@ export const InsightsPanel: React.FC<InsightsPanelProps> = ({
                   <li className="flex items-center gap-2">
                     <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
                     <span>
-                      Status Rangkaian Semasa: {isOnline ? 'Dalam Talian (Segerak Penuh)' : 'Luar Talian (Mod Cache)'}
+                      Status Rangkaian Semasa: {isOnline ? 'Dalam Talian' : 'Luar Talian (Mod Cache & Pembantu Tempatan)'}
                     </span>
                   </li>
                 </ul>

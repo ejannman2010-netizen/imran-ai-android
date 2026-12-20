@@ -29,6 +29,8 @@ import {
   MapPin,
   Radio,
   Send,
+  Download,
+  FileCode2,
 } from 'lucide-react';
 import {
   DeviceActionData,
@@ -1148,22 +1150,105 @@ function InChatInteractiveUICard({
   return null;
 }
 
+const LANG_EXTENSION_MAP: Record<string, { ext: string; mime: string; defaultName: string }> = {
+  html: { ext: 'html', mime: 'text/html;charset=utf-8', defaultName: 'laman_utama.html' },
+  htm: { ext: 'html', mime: 'text/html;charset=utf-8', defaultName: 'laman_utama.html' },
+  css: { ext: 'css', mime: 'text/css;charset=utf-8', defaultName: 'gaya.css' },
+  js: { ext: 'js', mime: 'application/javascript;charset=utf-8', defaultName: 'skrip.js' },
+  javascript: { ext: 'js', mime: 'application/javascript;charset=utf-8', defaultName: 'skrip.js' },
+  mjs: { ext: 'mjs', mime: 'application/javascript;charset=utf-8', defaultName: 'skrip.mjs' },
+  ts: { ext: 'ts', mime: 'text/typescript;charset=utf-8', defaultName: 'kod.ts' },
+  typescript: { ext: 'ts', mime: 'text/typescript;charset=utf-8', defaultName: 'kod.ts' },
+  tsx: { ext: 'tsx', mime: 'text/tsx;charset=utf-8', defaultName: 'komponen.tsx' },
+  jsx: { ext: 'jsx', mime: 'text/jsx;charset=utf-8', defaultName: 'komponen.jsx' },
+  py: { ext: 'py', mime: 'text/x-python;charset=utf-8', defaultName: 'skrip.py' },
+  python: { ext: 'py', mime: 'text/x-python;charset=utf-8', defaultName: 'skrip.py' },
+  sh: { ext: 'sh', mime: 'application/x-sh;charset=utf-8', defaultName: 'skrip.sh' },
+  bash: { ext: 'sh', mime: 'application/x-sh;charset=utf-8', defaultName: 'skrip.sh' },
+  shell: { ext: 'sh', mime: 'application/x-sh;charset=utf-8', defaultName: 'skrip.sh' },
+  ps1: { ext: 'ps1', mime: 'text/plain;charset=utf-8', defaultName: 'skrip.ps1' },
+  bat: { ext: 'bat', mime: 'text/plain;charset=utf-8', defaultName: 'skrip.bat' },
+  json: { ext: 'json', mime: 'application/json;charset=utf-8', defaultName: 'data.json' },
+  csv: { ext: 'csv', mime: 'text/csv;charset=utf-8', defaultName: 'data.csv' },
+  xml: { ext: 'xml', mime: 'application/xml;charset=utf-8', defaultName: 'fail.xml' },
+  svg: { ext: 'svg', mime: 'image/svg+xml;charset=utf-8', defaultName: 'grafik.svg' },
+  sql: { ext: 'sql', mime: 'application/sql;charset=utf-8', defaultName: 'kueri.sql' },
+  md: { ext: 'md', mime: 'text/markdown;charset=utf-8', defaultName: 'dokumen.md' },
+  markdown: { ext: 'md', mime: 'text/markdown;charset=utf-8', defaultName: 'dokumen.md' },
+  txt: { ext: 'txt', mime: 'text/plain;charset=utf-8', defaultName: 'dokumen.txt' },
+  text: { ext: 'txt', mime: 'text/plain;charset=utf-8', defaultName: 'dokumen.txt' },
+  yaml: { ext: 'yaml', mime: 'text/yaml;charset=utf-8', defaultName: 'konfigurasi.yaml' },
+  yml: { ext: 'yml', mime: 'text/yaml;charset=utf-8', defaultName: 'konfigurasi.yml' },
+  kt: { ext: 'kt', mime: 'text/plain;charset=utf-8', defaultName: 'Main.kt' },
+  kotlin: { ext: 'kt', mime: 'text/plain;charset=utf-8', defaultName: 'Main.kt' },
+  java: { ext: 'java', mime: 'text/plain;charset=utf-8', defaultName: 'Main.java' },
+  php: { ext: 'php', mime: 'text/plain;charset=utf-8', defaultName: 'skrip.php' },
+  c: { ext: 'c', mime: 'text/plain;charset=utf-8', defaultName: 'program.c' },
+  cpp: { ext: 'cpp', mime: 'text/plain;charset=utf-8', defaultName: 'program.cpp' },
+  go: { ext: 'go', mime: 'text/plain;charset=utf-8', defaultName: 'main.go' },
+  rs: { ext: 'rs', mime: 'text/plain;charset=utf-8', defaultName: 'main.rs' },
+  rust: { ext: 'rs', mime: 'text/plain;charset=utf-8', defaultName: 'main.rs' },
+};
+
+function sanitizeDownloadFilename(raw: string, fallback: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9._\-]/g, '_').replace(/^_+/, '').slice(0, 80);
+  if (!cleaned || cleaned === '.' || cleaned === '..') return fallback;
+  return cleaned;
+}
+
 function CodeBlock({
   className,
   children,
+  onOpenInWebStudio,
 }: {
   className?: string;
   children?: React.ReactNode;
+  onOpenInWebStudio?: (title: string, html: string) => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const codeText = String(children ?? '').replace(/\n$/, '');
   const langMatch = /language-([^\s]+)/.exec(className || '');
-  const lang = langMatch ? langMatch[1] : '';
+  const rawToken = langMatch ? langMatch[1] : '';
+
+  const colonIdx = rawToken.indexOf(':');
+  const langRaw = colonIdx >= 0 ? rawToken.slice(0, colonIdx) : rawToken;
+  const lang = langRaw.toLowerCase();
+  const explicitName = colonIdx >= 0 ? rawToken.slice(colonIdx + 1) : '';
+  const metaInfo = LANG_EXTENSION_MAP[lang] || {
+    ext: 'txt',
+    mime: 'text/plain;charset=utf-8',
+    defaultName: 'fail_imran.txt',
+  };
+
+  const firstLineHintMatch = codeText
+    .slice(0, 180)
+    .match(/^(?:\/\/|#|<!--|\/\*|--)\s*(?:file|fail|filename|nama_fail)\s*:\s*([a-zA-Z0-9._\-]+)/i);
+  const resolvedFilename = sanitizeDownloadFilename(
+    explicitName || firstLineHintMatch?.[1] || metaInfo.defaultName,
+    metaInfo.defaultName
+  );
+  const lineCount = codeText ? codeText.split('\n').length : 0;
+  const isHtmlPreviewable = lang === 'html' || lang === 'htm';
+  const isSvgPreviewable = lang === 'svg' || (/^\s*<svg[\s>]/i.test(codeText) && /<\/svg>\s*$/i.test(codeText));
+  const canPreview = isHtmlPreviewable || isSvgPreviewable;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(codeText);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
+  };
+
+  const handleDownload = () => {
+    const blob = new Blob([codeText], { type: metaInfo.mime });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = resolvedFilename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   if (!className) {
@@ -1176,20 +1261,69 @@ function CodeBlock({
 
   return (
     <div className="my-3 rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-900 text-slate-100">
-      <div className="flex items-center justify-between px-3.5 py-2 bg-slate-950/70 border-b border-slate-800 text-xs text-slate-400">
-        <span className="font-mono">{lang || 'kod'}</span>
-        <button
-          type="button"
-          onClick={handleCopy}
-          className="inline-flex items-center gap-1.5 text-slate-300 hover:text-white transition-colors cursor-pointer"
-        >
-          {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-          <span>{copied ? 'Disalin' : 'Salin'}</span>
-        </button>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 bg-slate-950/80 border-b border-slate-800 text-xs text-slate-300">
+        <div className="flex items-center gap-2 min-w-0">
+          <FileCode2 className="w-3.5 h-3.5 accent-text shrink-0" />
+          <span className="font-mono font-medium truncate text-slate-100">{resolvedFilename}</span>
+          <span className="text-[11px] text-slate-500 shrink-0">
+            {lang || 'kod'} · {lineCount} baris
+          </span>
+        </div>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {canPreview && (
+            <button
+              type="button"
+              onClick={() => setShowPreview((v) => !v)}
+              className="px-2 py-1 rounded-lg border border-slate-700 text-[11px] font-medium text-slate-200 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <Eye className="w-3 h-3" />
+              <span>{showPreview ? 'Kod' : 'Pratonton'}</span>
+            </button>
+          )}
+          {isHtmlPreviewable && onOpenInWebStudio && (
+            <button
+              type="button"
+              onClick={() => onOpenInWebStudio(resolvedFilename, codeText)}
+              className="px-2 py-1 rounded-lg border border-slate-700 text-[11px] font-medium text-slate-200 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              <span className="hidden sm:inline">Studio</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="px-2 py-1 rounded-lg accent-bg text-[11px] font-medium text-white hover:opacity-90 inline-flex items-center gap-1 cursor-pointer"
+          >
+            <Download className="w-3 h-3" />
+            <span>Muat Turun</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCopy}
+            className="px-2 py-1 rounded-lg border border-slate-700 text-[11px] font-medium text-slate-200 hover:bg-slate-800 inline-flex items-center gap-1 cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+            <span>{copied ? 'Disalin' : 'Salin'}</span>
+          </button>
+        </div>
       </div>
-      <pre className="p-3.5 overflow-x-auto text-xs leading-relaxed font-mono">
-        <code>{codeText}</code>
-      </pre>
+      {showPreview && canPreview ? (
+        <iframe
+          title={resolvedFilename}
+          srcDoc={
+            isSvgPreviewable
+              ? `<!DOCTYPE html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0f172a;">${codeText}</body></html>`
+              : codeText
+          }
+          sandbox="allow-scripts"
+          className="w-full h-72 bg-white border-0"
+        />
+      ) : (
+        <pre className="p-3.5 overflow-x-auto text-xs leading-relaxed font-mono">
+          <code>{codeText}</code>
+        </pre>
+      )}
     </div>
   );
 }
@@ -1331,7 +1465,11 @@ export const MarkdownMessage: React.FC<MarkdownMessageProps> = ({
           td: ({ children }) => (
             <td className="px-3 py-2 border-b border-slate-200/70 dark:border-slate-800/70">{children}</td>
           ),
-          code: ({ className, children }) => <CodeBlock className={className}>{children}</CodeBlock>,
+          code: ({ className, children }) => (
+            <CodeBlock className={className} onOpenInWebStudio={onOpenInWebStudio}>
+              {children}
+            </CodeBlock>
+          ),
         }}
       >
         {cleanMarkdown}

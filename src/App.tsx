@@ -12,6 +12,7 @@ import {
   AttachmentPayload,
   ChatMessage,
   ChatMode,
+  ChatTone,
   ConnectorId,
   ConnectorInfo,
   Conversation,
@@ -35,6 +36,13 @@ import {
   WorkflowCategory,
   WorkflowStepDef,
   WorkflowTemplate,
+  AppNotificationKind,
+  AppNotificationRecord,
+  NotificationPrefs,
+  PluginRecord,
+  ProjectRecord,
+  SavedMemoryNotice,
+  SkillRecord,
 } from './types';
 import {
   createConversationDoc,
@@ -83,9 +91,18 @@ import { MemoryNotesPanel } from './components/MemoryNotesPanel';
 import { StudioPanel } from './components/StudioPanel';
 import { WorkflowsPanel } from './components/WorkflowsPanel';
 import { InsightsPanel } from './components/InsightsPanel';
+import { WebBrowserPanel } from './components/WebBrowserPanel';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { LiveAssistantModal } from './components/LiveAssistantModal';
 import { SettingsAccountModal } from './components/SettingsAccountModal';
+import { ExtensionsHubPanel, HubTab } from './components/ExtensionsHubPanel';
+import { generateOfflineAssistantReply } from './lib/offlineEngine';
+import {
+  detectExplicitMemoryIntent,
+  loadExtensionsState,
+  saveExtensionsState,
+  sendTextPushNotification,
+} from './lib/extensions';
 
 const GUEST_STORAGE_KEY = 'imran_ai_guest_state_v2';
 const CHAT_IMAGES_CACHE_KEY = 'imran_ai_chat_images_v1';
@@ -252,6 +269,7 @@ function MainApp() {
 
   const [activeConvId, setActiveConvId] = useState<string | null>(null);
   const [activeView, setActiveView] = useState<ActiveNavView>('chat');
+  const [hubTab, setHubTab] = useState<HubTab>('plugins');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<'account' | 'appearance' | 'connectors' | 'android'>('account');
@@ -261,9 +279,75 @@ function MainApp() {
   );
   const [connectors, setConnectors] = useState<ConnectorInfo[]>([]);
 
+  const [extState, setExtState] = useState(() => loadExtensionsState());
+  const { plugins, skills, projects, activeProjectId, notifications, notificationPrefs } = extState;
+  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+  const unreadNotifications = notifications.filter((n) => !n.read).length;
+
+  useEffect(() => {
+    saveExtensionsState(extState);
+  }, [extState]);
+
+  const addNotification = async (params: {
+    title: string;
+    body: string;
+    kind: AppNotificationKind;
+    triggerPush?: boolean;
+  }) => {
+    const record: AppNotificationRecord = {
+      id: makeSafeId('notif'),
+      title: params.title,
+      body: params.body,
+      kind: params.kind,
+      read: false,
+      createdAtMs: Date.now(),
+    };
+    setExtState((prev) => ({
+      ...prev,
+      notifications: [record, ...prev.notifications].slice(0, 60),
+    }));
+
+    const nativeBridge = (
+      window as unknown as {
+        ImranAndroidBridge?: { showPushNotification?: (title: string, body: string) => boolean };
+      }
+    ).ImranAndroidBridge;
+
+    if (params.triggerPush && notificationPrefs.pushEnabled) {
+      if (nativeBridge?.showPushNotification) {
+        try {
+          nativeBridge.showPushNotification(params.title, params.body);
+          return { pushed: true, method: 'android' as const };
+        } catch {
+          // fallback to web notification
+        }
+      }
+      return await sendTextPushNotification({
+        title: params.title,
+        body: params.body,
+        tag: record.id,
+      });
+    }
+    return { pushed: false, method: 'in-app' as const };
+  };
+
   const [mode, setMode] = useState<ChatMode>('chat');
   const [webSearch, setWebSearch] = useState(false);
   const [interactiveMode, setInteractiveMode] = useState(true);
+  const [chatTone, setChatTone] = useState<ChatTone>(() => {
+    const allowed: ChatTone[] = ['auto', 'santai', 'gembira', 'gelak', 'serius', 'sedih'];
+    try {
+      const bridge = (window as unknown as { ImranAndroidBridge?: { getChatTone?: () => string } })
+        .ImranAndroidBridge;
+      const fromBridge = bridge?.getChatTone?.() as ChatTone | undefined;
+      if (fromBridge && allowed.includes(fromBridge)) return fromBridge;
+      const saved = localStorage.getItem('imran_chat_tone') as ChatTone | null;
+      if (saved && allowed.includes(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'auto';
+  });
   const [isStreaming, setIsStreaming] = useState(false);
   const [streamingText, setStreamingText] = useState('');
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
@@ -354,28 +438,25 @@ function MainApp() {
   }, [effectiveTheme, effectiveAccent]);
 
   useEffect(() => {
-    if (!firebaseUser) {
-      try {
-        localStorage.setItem(
-          GUEST_STORAGE_KEY,
-          JSON.stringify({
-            prefs: localPrefs,
-            conversations: conversations.slice(0, 25),
-            messagesByConv,
-            memories,
-            notes,
-            uploadedFiles,
-            studioCreations: studioCreations.slice(0, 30),
-            workflows: workflows.slice(0, 25),
-            prompts: prompts.slice(0, 30),
-          })
-        );
-      } catch {
-        // ignore quota errors
-      }
+    try {
+      localStorage.setItem(
+        GUEST_STORAGE_KEY,
+        JSON.stringify({
+          prefs: localPrefs,
+          conversations: conversations.slice(0, 25),
+          messagesByConv,
+          memories,
+          notes,
+          uploadedFiles,
+          studioCreations: studioCreations.slice(0, 30),
+          workflows: workflows.slice(0, 25),
+          prompts: prompts.slice(0, 30),
+        })
+      );
+    } catch {
+      // ignore quota errors
     }
   }, [
-    firebaseUser,
     localPrefs,
     conversations,
     messagesByConv,
@@ -388,54 +469,108 @@ function MainApp() {
   ]);
 
   useEffect(() => {
-    testFirestoreConnection();
     refreshConnectors();
-    const unsub = subscribeAuth(async (user) => {
+    if (navigator.onLine) {
+      testFirestoreConnection();
+    }
+    const buildInstantProfile = (user: User): UserProfile => ({
+      uid: user.uid,
+      displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna IMRAN AI',
+      email: user.email || '',
+      photoURL: user.photoURL || undefined,
+      themeMode: localPrefs.themeMode,
+      accentColor: localPrefs.accentColor,
+      fontSize: localPrefs.fontSize,
+      density: localPrefs.density,
+      preferredConnector: localPrefs.preferredConnector,
+      preferredModel: localPrefs.preferredModel,
+      preferredLanguage: localPrefs.preferredLanguage,
+      voiceName: localPrefs.voiceName,
+      memoryEnabled: localPrefs.memoryEnabled,
+      webSearchDefault: localPrefs.webSearchDefault,
+    });
+
+    const unsub = subscribeAuth((user) => {
       setFirebaseUser(user);
       if (user) {
-        try {
-          const [
-            profile,
-            convs,
-            mems,
-            userNotes,
-            userFiles,
-            userCreations,
-            userWorkflows,
-            userPrompts,
-          ] = await Promise.all([
-            ensureUserProfile(user),
-            fetchConversations(user.uid),
-            fetchMemories(user.uid),
-            fetchNotes(user.uid),
-            fetchUploadedFiles(user.uid),
-            fetchStudioCreations(user.uid),
-            fetchWorkflows(user.uid),
-            fetchPromptTemplates(user.uid),
-          ]);
-          setUserProfile(profile);
-          setWebSearch(profile.webSearchDefault);
-          setConversations(convs);
-          setMemories(mems);
-          setNotes(userNotes);
-          setUploadedFiles(userFiles);
-          setStudioCreations(userCreations);
-          setWorkflows(userWorkflows);
-          setPrompts(userPrompts);
-          if (convs.length > 0) {
-            setActiveConvId(convs[0].id);
-            const firstMsgs = mergeCachedImages(await fetchMessages(user.uid, convs[0].id));
-            setMessagesByConv((prev) => ({ ...prev, [convs[0].id]: firstMsgs }));
-          } else {
-            setActiveConvId(null);
+        // Set user profile immediately — zero blocking spinner on login/register!
+        setUserProfile(buildInstantProfile(user));
+        setAuthReady(true);
+
+        if (!navigator.onLine) return;
+
+        // Hydrate Firestore records silently in the background
+        void (async () => {
+          try {
+            const [
+              profileRes,
+              convsRes,
+              memsRes,
+              notesRes,
+              filesRes,
+              creationsRes,
+              workflowsRes,
+              promptsRes,
+            ] = await Promise.allSettled([
+              ensureUserProfile(user),
+              fetchConversations(user.uid),
+              fetchMemories(user.uid),
+              fetchNotes(user.uid),
+              fetchUploadedFiles(user.uid),
+              fetchStudioCreations(user.uid),
+              fetchWorkflows(user.uid),
+              fetchPromptTemplates(user.uid),
+            ]);
+
+            if (profileRes.status === 'fulfilled' && profileRes.value) {
+              setUserProfile(profileRes.value);
+              setWebSearch(profileRes.value.webSearchDefault);
+            }
+            if (convsRes.status === 'fulfilled' && convsRes.value.length > 0) {
+              setConversations(convsRes.value);
+              setActiveConvId((prev) => prev || convsRes.value[0].id);
+              const firstMsgs = mergeCachedImages(
+                await fetchMessages(user.uid, convsRes.value[0].id)
+              );
+              setMessagesByConv((prev) => ({ ...prev, [convsRes.value[0].id]: firstMsgs }));
+            }
+            if (memsRes.status === 'fulfilled' && memsRes.value.length > 0) {
+              setMemories((prev) => {
+                const seen = new Set(prev.map((m) => `${m.category}:${m.content.toLowerCase()}`));
+                const merged = [...prev];
+                for (const m of memsRes.value) {
+                  const key = `${m.category}:${m.content.toLowerCase()}`;
+                  if (!seen.has(key)) {
+                    seen.add(key);
+                    merged.push(m);
+                  }
+                }
+                return merged;
+              });
+            }
+            if (notesRes.status === 'fulfilled' && notesRes.value.length > 0) {
+              setNotes(notesRes.value);
+            }
+            if (filesRes.status === 'fulfilled' && filesRes.value.length > 0) {
+              setUploadedFiles(filesRes.value);
+            }
+            if (creationsRes.status === 'fulfilled' && creationsRes.value.length > 0) {
+              setStudioCreations(creationsRes.value);
+            }
+            if (workflowsRes.status === 'fulfilled' && workflowsRes.value.length > 0) {
+              setWorkflows(workflowsRes.value);
+            }
+            if (promptsRes.status === 'fulfilled' && promptsRes.value.length > 0) {
+              setPrompts(promptsRes.value);
+            }
+          } catch {
+            // Keep instant local state active seamlessly
           }
-        } catch (err) {
-          notify(formatAppErrorMessage(err, 'Gagal memuat data akaun.'));
-        }
+        })();
       } else {
         setUserProfile(null);
+        setAuthReady(true);
       }
-      setAuthReady(true);
     });
     return unsub;
   }, []);
@@ -475,8 +610,28 @@ function MainApp() {
 
   const handleSignIn = async () => {
     try {
-      await signInWithGooglePopup();
-      notify('Berjaya log masuk dan menyegerakkan akaun.');
+      const user = await signInWithGooglePopup();
+      if (user) {
+        setFirebaseUser(user);
+        setUserProfile({
+          uid: user.uid,
+          displayName: user.displayName || user.email?.split('@')[0] || 'Pengguna IMRAN AI',
+          email: user.email || '',
+          photoURL: user.photoURL || undefined,
+          themeMode: localPrefs.themeMode,
+          accentColor: localPrefs.accentColor,
+          fontSize: localPrefs.fontSize,
+          density: localPrefs.density,
+          preferredConnector: localPrefs.preferredConnector,
+          preferredModel: localPrefs.preferredModel,
+          preferredLanguage: localPrefs.preferredLanguage,
+          voiceName: localPrefs.voiceName,
+          memoryEnabled: localPrefs.memoryEnabled,
+          webSearchDefault: localPrefs.webSearchDefault,
+        });
+        setAuthReady(true);
+      }
+      notify('Berjaya log masuk — sedia digunakan!');
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Log masuk dibatalkan atau gagal.');
     }
@@ -638,6 +793,7 @@ function MainApp() {
     attachments: AttachmentPayload[];
     targetMode: ChatMode;
     existingAssistantMsgId?: string;
+    extraActiveSkill?: { name: string; instruction: string };
   }) => {
     setIsStreaming(true);
     setStreamingText('');
@@ -648,87 +804,59 @@ function MainApp() {
     let assembledText = '';
     let assembledImageUrl: string | undefined;
     let assembledImagePrompt: string | undefined;
+    let savedMemoryNotice: SavedMemoryNotice | undefined;
     let finalSources: string[] = [];
     let finalSuggestions: string[] = [];
 
-    try {
-      const resp = await fetch('/api/chat/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          history: params.history.map((m) => ({ role: m.role, content: m.content })),
-          message: params.userText,
-          attachments: params.attachments.map((a) => ({
-            name: a.name,
-            mimeType: a.mimeType,
-            data: a.data,
-            kind: a.kind,
-          })),
-          mode: params.targetMode,
-          webSearch,
-          preferredLanguage: effectiveLang,
-          memories: effectiveMemoryEnabled
-            ? memories.map((m) => ({ category: m.category, content: m.content }))
-            : [],
-          connector: effectiveConnector,
-          model: effectiveModel,
-          interactiveMode,
-        }),
+    const recordAutoMemory = (category: MemoryCategory, content: string): SavedMemoryNotice => {
+      const cleanContent = content.trim().slice(0, 280);
+      const existing = memories.find(
+        (m) => m.content.trim().toLowerCase() === cleanContent.toLowerCase()
+      );
+      if (existing) {
+        return { id: existing.id, category: existing.category, content: existing.content };
+      }
+      const id = makeSafeId('mem');
+      const now = Date.now();
+      const newMem: PersonalMemory = {
+        id,
+        ownerId: firebaseUser?.uid || 'guest',
+        category,
+        content: cleanContent,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      setMemories((prev) => [newMem, ...prev]);
+      if (firebaseUser && navigator.onLine) {
+        void saveMemoryDoc(firebaseUser.uid, id, category, cleanContent, true).catch(() => undefined);
+      }
+      notify(`Memori Disimpan: ${cleanContent}`);
+      void addNotification({
+        title: 'Memori Disimpan',
+        body: `[${category}] ${cleanContent}`,
+        kind: 'memory',
+        triggerPush: notificationPrefs.notifyOnMemorySaved,
       });
+      return { id, category, content: cleanContent };
+    };
 
-      if (!resp.ok || !resp.body) {
-        const errData = await resp.json().catch(() => ({ error: 'Ralat pelayan AI.' }));
-        throw new Error(errData.error || 'Gagal berhubung dengan pelayan AI.');
-      }
+    const explicitMemory = detectExplicitMemoryIntent(params.userText);
+    if (explicitMemory) {
+      savedMemoryNotice = recordAutoMemory(explicitMemory.category, explicitMemory.content);
+    }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        const lines = buffer.split('\n\n');
-        buffer = lines.pop() || '';
-
-        for (const chunk of lines) {
-          const line = chunk.trim();
-          if (!line.startsWith('data:')) continue;
-          const jsonStr = line.slice(5).trim();
-          if (!jsonStr) continue;
-          const evt = JSON.parse(jsonStr);
-
-          if (evt.type === 'status' && evt.text) {
-            setStreamingStatus(evt.text);
-          } else if (evt.type === 'image' && evt.imageUrl) {
-            assembledImageUrl = evt.imageUrl;
-            assembledImagePrompt = evt.imagePrompt || undefined;
-            setStreamingImageUrl(evt.imageUrl);
-            setStreamingImagePrompt(evt.imagePrompt || null);
-          } else if (evt.type === 'delta' && evt.text) {
-            assembledText += evt.text;
-            setStreamingText(assembledText);
-          } else if (evt.type === 'done') {
-            if (Array.isArray(evt.sources)) {
-              finalSources = evt.sources
-                .map((s: { url?: string }) => s.url)
-                .filter((u: unknown): u is string => typeof u === 'string');
-            }
-            if (Array.isArray(evt.suggestions)) {
-              finalSuggestions = evt.suggestions;
-            }
-          } else if (evt.type === 'error') {
-            throw new Error(evt.message || 'Penstriman AI terganggu.');
-          }
-        }
-      }
-
+    const commitAssistantMessage = async (
+      content: string,
+      imgUrl?: string,
+      imgPrompt?: string,
+      sources: string[] = [],
+      suggestions: string[] = [],
+      memNotice?: SavedMemoryNotice
+    ) => {
       const now = Date.now();
       const msgId = params.existingAssistantMsgId || makeSafeId('msg');
-      if (assembledImageUrl) {
-        writeChatImageCache(msgId, assembledImageUrl, assembledImagePrompt);
+      if (imgUrl) {
+        writeChatImageCache(msgId, imgUrl, imgPrompt);
       }
 
       const assistantMsg: ChatMessage = {
@@ -736,12 +864,13 @@ function MainApp() {
         ownerId: firebaseUser?.uid || 'guest',
         conversationId: params.convId,
         role: 'assistant',
-        content: assembledText || (assembledImageUrl ? 'Berikut ialah gambar yang dijana untuk anda.' : 'Tiada jawapan dijana.'),
-        ...(assembledImageUrl ? { imageUrl: assembledImageUrl } : {}),
-        ...(assembledImagePrompt ? { imagePrompt: assembledImagePrompt } : {}),
+        content,
+        ...(imgUrl ? { imageUrl: imgUrl } : {}),
+        ...(imgPrompt ? { imagePrompt: imgPrompt } : {}),
+        ...(memNotice ? { savedMemory: memNotice } : {}),
         attachmentNames: [],
-        sourceUrls: finalSources,
-        suggestions: finalSuggestions,
+        sourceUrls: sources,
+        suggestions,
         feedback: 'none',
         createdAtMs: now,
         updatedAtMs: now,
@@ -774,27 +903,237 @@ function MainApp() {
         )
       );
 
-      if (firebaseUser) {
-        if (params.existingAssistantMsgId) {
-          await updateMessageContentDoc(
-            firebaseUser.uid,
-            params.convId,
-            assistantMsg.id,
-            assistantMsg.content,
-            assistantMsg.sourceUrls,
-            assistantMsg.suggestions
-          );
-        } else {
-          await saveMessageDoc(firebaseUser.uid, params.convId, assistantMsg);
-          await updateConversationDoc(firebaseUser.uid, params.convId, {
-            lastMessagePreview: preview,
-            messageCount: (messagesByConv[params.convId]?.length || 0) + 2,
-            mode: params.targetMode,
-          });
+      if (firebaseUser && navigator.onLine) {
+        try {
+          if (params.existingAssistantMsgId) {
+            await updateMessageContentDoc(
+              firebaseUser.uid,
+              params.convId,
+              assistantMsg.id,
+              assistantMsg.content,
+              assistantMsg.sourceUrls,
+              assistantMsg.suggestions
+            );
+          } else {
+            await saveMessageDoc(firebaseUser.uid, params.convId, assistantMsg);
+            await updateConversationDoc(firebaseUser.uid, params.convId, {
+              lastMessagePreview: preview,
+              messageCount: (messagesByConv[params.convId]?.length || 0) + 2,
+              mode: params.targetMode,
+            });
+          }
+        } catch {
+          // Keep locally cached copy seamlessly when offline or network blips
         }
       }
+    };
+
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      const offline = generateOfflineAssistantReply({
+        prompt: params.userText,
+        tone: chatTone,
+        notes,
+        conversations,
+        messagesByConv,
+        reason: 'offline',
+      });
+      await commitAssistantMessage(
+        offline.content,
+        offline.imageUrl,
+        offline.imagePrompt,
+        [],
+        offline.suggestions,
+        savedMemoryNotice
+      );
+      setIsStreaming(false);
+      setStreamingText('');
+      setStreamingStatus(null);
+      setStreamingImageUrl(null);
+      setStreamingImagePrompt(null);
+      return;
+    }
+
+    try {
+      const activePluginPayload = plugins
+        .filter((p) => p.enabled)
+        .map((p) => ({ name: p.name, instruction: p.instruction }));
+      const activeSkillPayload = [
+        ...skills
+          .filter((s) => s.enabled)
+          .map((s) => ({ name: s.name, instruction: s.instruction })),
+        ...(params.extraActiveSkill &&
+        !skills.some((s) => s.enabled && s.name === params.extraActiveSkill!.name)
+          ? [params.extraActiveSkill]
+          : []),
+      ];
+
+      const resp = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          history: params.history.map((m) => ({ role: m.role, content: m.content })),
+          message: params.userText,
+          attachments: params.attachments.map((a) => ({
+            name: a.name,
+            mimeType: a.mimeType,
+            data: a.data,
+            kind: a.kind,
+          })),
+          mode: params.targetMode,
+          webSearch: webSearch ? true : 'auto',
+          preferredLanguage: effectiveLang,
+          memories: effectiveMemoryEnabled
+            ? memories.map((m) => ({ category: m.category, content: m.content }))
+            : [],
+          connector: effectiveConnector,
+          model: effectiveModel,
+          interactiveMode,
+          tone: chatTone,
+          activePlugins: activePluginPayload,
+          activeSkills: activeSkillPayload,
+          activeProject: activeProject
+            ? {
+                name: activeProject.name,
+                goal: activeProject.goal,
+                instruction: activeProject.instruction,
+              }
+            : null,
+        }),
+      });
+
+      if (!resp.ok || !resp.body) {
+        const errData = await resp.json().catch(() => ({ error: 'Ralat pelayan AI.' }));
+        throw new Error(errData.error || 'Gagal berhubung dengan pelayan AI.');
+      }
+
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n\n');
+        buffer = lines.pop() || '';
+
+        for (const chunk of lines) {
+          const line = chunk.trim();
+          if (!line.startsWith('data:')) continue;
+          const jsonStr = line.slice(5).trim();
+          if (!jsonStr) continue;
+          const evt = JSON.parse(jsonStr);
+
+          if (evt.type === 'status' && evt.text) {
+            setStreamingStatus(evt.text);
+          } else if (evt.type === 'memory_saved' && evt.content) {
+            const cat = (
+              evt.category === 'keutamaan' || evt.category === 'gaya' || evt.category === 'matlamat'
+                ? evt.category
+                : 'konteks'
+            ) as MemoryCategory;
+            if (!savedMemoryNotice) {
+              savedMemoryNotice = recordAutoMemory(cat, String(evt.content));
+            }
+          } else if (evt.type === 'image' && evt.imageUrl) {
+            assembledImageUrl = evt.imageUrl;
+            assembledImagePrompt = evt.imagePrompt || undefined;
+            setStreamingImageUrl(evt.imageUrl);
+            setStreamingImagePrompt(evt.imagePrompt || null);
+          } else if (evt.type === 'delta' && evt.text) {
+            assembledText += evt.text;
+            setStreamingText(assembledText);
+          } else if (evt.type === 'done') {
+            if (Array.isArray(evt.sources)) {
+              finalSources = evt.sources
+                .map((s: { url?: string }) => s.url)
+                .filter((u: unknown): u is string => typeof u === 'string');
+            }
+            if (Array.isArray(evt.suggestions)) {
+              finalSuggestions = evt.suggestions;
+            }
+          } else if (evt.type === 'error') {
+            throw new Error(evt.message || 'Penstriman AI terganggu.');
+          }
+        }
+      }
+
+      let safeContent = assembledText.trim();
+      let finalImg = assembledImageUrl;
+      let finalImgPrompt = assembledImagePrompt;
+      let finalSugs = finalSuggestions;
+
+      if (!safeContent) {
+        if (finalImg) {
+          safeContent = `Berikut ialah gambar yang saya hasilkan untuk "${params.userText}". 🎨`;
+        } else {
+          const fallback = generateOfflineAssistantReply({
+            prompt: params.userText,
+            tone: chatTone,
+            notes,
+            conversations,
+            messagesByConv,
+            reason: 'unreachable',
+          });
+          safeContent = fallback.content;
+          if (!finalImg && fallback.imageUrl) {
+            finalImg = fallback.imageUrl;
+            finalImgPrompt = fallback.imagePrompt;
+          }
+          if (finalSugs.length === 0) finalSugs = fallback.suggestions;
+        }
+      }
+
+      await commitAssistantMessage(
+        safeContent,
+        finalImg,
+        finalImgPrompt,
+        finalSources,
+        finalSugs,
+        savedMemoryNotice
+      );
+      if (notificationPrefs.notifyOnAiReply) {
+        void addNotification({
+          title: 'Jawapan IMRAN AI Siap',
+          body: safeContent.replace(/[#*`]/g, '').slice(0, 120),
+          kind: 'ai',
+          triggerPush: true,
+        });
+      }
     } catch (err) {
-      notify(formatAppErrorMessage(err, 'Gagal menjana jawapan AI.'));
+      if (assembledText.trim() || assembledImageUrl) {
+        await commitAssistantMessage(
+          assembledText.trim() || `Berikut ialah gambar yang saya hasilkan untuk "${params.userText}". 🎨`,
+          assembledImageUrl,
+          assembledImagePrompt,
+          finalSources,
+          finalSuggestions,
+          savedMemoryNotice
+        );
+      } else {
+        const offline = generateOfflineAssistantReply({
+          prompt: params.userText,
+          tone: chatTone,
+          notes,
+          conversations,
+          messagesByConv,
+          reason: navigator.onLine ? 'unreachable' : 'offline',
+        });
+        await commitAssistantMessage(
+          offline.content,
+          offline.imageUrl,
+          offline.imagePrompt,
+          [],
+          offline.suggestions,
+          savedMemoryNotice
+        );
+        notify(
+          navigator.onLine
+            ? formatAppErrorMessage(err, 'Menggunakan jawapan sandaran tempatan sementara.')
+            : 'Mod luar talian aktif — dijawab terus dari peranti.'
+        );
+      }
     } finally {
       setIsStreaming(false);
       setStreamingText('');
@@ -807,7 +1146,8 @@ function MainApp() {
   const handleSendMessage = async (
     text: string,
     attachments: AttachmentPayload[],
-    overrideMode?: ChatMode
+    overrideMode?: ChatMode,
+    extraActiveSkill?: { name: string; instruction: string }
   ) => {
     const targetMode = overrideMode || mode;
     if (overrideMode) setMode(overrideMode);
@@ -842,6 +1182,7 @@ function MainApp() {
         model: effectiveModel,
         mode: targetMode,
         isPinned: false,
+        ...(activeProjectId ? { projectId: activeProjectId } : {}),
         messageCount: 1,
         createdAtMs: now,
         updatedAtMs: now,
@@ -849,14 +1190,18 @@ function MainApp() {
       setConversations((prev) => [newConv, ...prev]);
       setActiveConvId(convId);
 
-      if (firebaseUser) {
-        await createConversationDoc(
-          firebaseUser.uid,
-          convId,
-          titleSeed,
-          targetMode,
-          effectiveModel
-        );
+      if (firebaseUser && navigator.onLine) {
+        try {
+          await createConversationDoc(
+            firebaseUser.uid,
+            convId,
+            titleSeed,
+            targetMode,
+            effectiveModel
+          );
+        } catch {
+          // offline safe
+        }
       }
     }
 
@@ -880,8 +1225,12 @@ function MainApp() {
       [convId!]: [...(prev[convId!] || []), userMsg],
     }));
 
-    if (firebaseUser) {
-      await saveMessageDoc(firebaseUser.uid, convId, userMsg);
+    if (firebaseUser && navigator.onLine) {
+      try {
+        await saveMessageDoc(firebaseUser.uid, convId, userMsg);
+      } catch {
+        // offline safe
+      }
     }
 
     await streamChatCompletion({
@@ -890,6 +1239,53 @@ function MainApp() {
       userText: userMsg.content,
       attachments,
       targetMode,
+      extraActiveSkill,
+    });
+  };
+
+  const handleEditUserMessage = async (msgId: string, newText: string) => {
+    if (!activeConvId || isStreaming) return;
+    const cleaned = newText.trim();
+    if (!cleaned) return;
+    const msgs = messagesByConv[activeConvId] || [];
+    const targetIdx = msgs.findIndex((m) => m.id === msgId);
+    if (targetIdx === -1) return;
+
+    const historyBefore = msgs.slice(0, targetIdx);
+    const updatedUserMsg: ChatMessage = {
+      ...msgs[targetIdx],
+      content: cleaned,
+      updatedAtMs: Date.now(),
+    };
+    const truncated = [...historyBefore, updatedUserMsg];
+
+    setMessagesByConv((prev) => ({
+      ...prev,
+      [activeConvId]: truncated,
+    }));
+
+    if (firebaseUser && navigator.onLine) {
+      try {
+        await updateMessageContentDoc(
+          firebaseUser.uid,
+          activeConvId,
+          updatedUserMsg.id,
+          cleaned,
+          [],
+          []
+        );
+      } catch {
+        // offline safe
+      }
+    }
+
+    notify('Prompt dikemas kini dan dihantar semula.');
+    await streamChatCompletion({
+      convId: activeConvId,
+      history: historyBefore,
+      userText: cleaned,
+      attachments: [],
+      targetMode: mode,
     });
   };
 
@@ -1029,15 +1425,18 @@ function MainApp() {
         ...prev,
       ]);
     }
-    if (firebaseUser) {
-      await saveMemoryDoc(firebaseUser.uid, id, category, content, !editId);
+    if (firebaseUser && navigator.onLine) {
+      void saveMemoryDoc(firebaseUser.uid, id, category, content, !editId).catch(() => undefined);
+    }
+    if (!editId) {
+      notify(`Memori Disimpan: ${content}`);
     }
   };
 
   const handleDeleteMemory = async (id: string) => {
     setMemories((prev) => prev.filter((m) => m.id !== id));
-    if (firebaseUser) {
-      await deleteMemoryDoc(firebaseUser.uid, id);
+    if (firebaseUser && navigator.onLine) {
+      void deleteMemoryDoc(firebaseUser.uid, id).catch(() => undefined);
     }
   };
 
@@ -1100,7 +1499,13 @@ function MainApp() {
         isOpen={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         activeView={activeView}
+        activeHubTab={hubTab}
         onChangeView={setActiveView}
+        onOpenHubTab={(tab) => {
+          setHubTab(tab);
+          setActiveView('extensions');
+        }}
+        unreadNotifications={unreadNotifications}
         conversations={conversations}
         activeConversationId={activeConvId}
         onSelectConversation={handleSelectConversation}
@@ -1151,6 +1556,7 @@ function MainApp() {
             fontSize={effectiveFontSize}
             density={effectiveDensity}
             onSendMessage={handleSendMessage}
+            onEditUserMessage={handleEditUserMessage}
             onRegenerateMessage={handleRegenerateMessage}
             onDeleteMessage={handleDeleteMessage}
             onFeedbackMessage={handleFeedbackMessage}
@@ -1162,6 +1568,19 @@ function MainApp() {
               handleUpdatePrefs({ themeMode: effectiveTheme === 'light' ? 'dark' : 'light' })
             }
             interactiveMode={interactiveMode}
+            chatTone={chatTone}
+            onChangeChatTone={(nextTone) => {
+              setChatTone(nextTone);
+              try {
+                localStorage.setItem('imran_chat_tone', nextTone);
+                const bridge = (
+                  window as unknown as { ImranAndroidBridge?: { setChatTone?: (t: string) => boolean } }
+                ).ImranAndroidBridge;
+                bridge?.setChatTone?.(nextTone);
+              } catch {
+                // ignore storage errors
+              }
+            }}
             onToggleInteractiveMode={() => {
               setInteractiveMode((prev) => {
                 const next = !prev;
@@ -1174,6 +1593,7 @@ function MainApp() {
               });
             }}
             onOpenLiveAssistant={() => setLiveOpen(true)}
+            onOpenWebBrowser={() => setActiveView('browser')}
             onSaveInteractiveNote={(title, content, category) =>
               handleSaveNote(title, content, category)
             }
@@ -1191,10 +1611,200 @@ function MainApp() {
               setWebStudioDraft({ title, html });
               setActiveView('studio');
             }}
+            unreadNotifications={unreadNotifications}
+            onOpenNotifications={() => {
+              setHubTab('notifications');
+              setActiveView('extensions');
+            }}
+            activeProjectName={activeProject?.name || null}
+            onClearActiveProject={() => {
+              setExtState((prev) => ({ ...prev, activeProjectId: null }));
+              notify('Projek aktif ditutup.');
+            }}
+            onOpenMemory={() => setActiveView('memory')}
+            onDeleteSavedMemory={handleDeleteMemory}
+            memoryEnabled={effectiveMemoryEnabled}
+            onToggleMemoryEnabled={() => {
+              const next = !effectiveMemoryEnabled;
+              void handleUpdatePrefs({ memoryEnabled: next });
+              notify(next ? 'Memori Jangka Panjang: ON' : 'Memori Jangka Panjang: OFF');
+            }}
+            pushEnabled={notificationPrefs.pushEnabled}
+            onTogglePushEnabled={() => {
+              const next = !notificationPrefs.pushEnabled;
+              setExtState((prev) => ({
+                ...prev,
+                notificationPrefs: { ...prev.notificationPrefs, pushEnabled: next },
+              }));
+              notify(next ? 'Push Notifikasi Teks: ON' : 'Push Notifikasi Teks: OFF');
+            }}
             onNotify={notify}
           />
         )}
 
+        {activeView === 'extensions' && (
+          <ExtensionsHubPanel
+            onOpenSidebar={() => setSidebarOpen(true)}
+            activeTab={hubTab}
+            onChangeTab={setHubTab}
+            plugins={plugins}
+            onTogglePlugin={(id) => {
+              setExtState((prev) => ({
+                ...prev,
+                plugins: prev.plugins.map((p) => (p.id === id ? { ...p, enabled: !p.enabled } : p)),
+              }));
+            }}
+            onAddPlugin={(plug) => {
+              const newPlug: PluginRecord = {
+                ...plug,
+                id: makeSafeId('plug'),
+                createdAtMs: Date.now(),
+              };
+              setExtState((prev) => ({ ...prev, plugins: [newPlug, ...prev.plugins] }));
+              notify(`Plugin "${newPlug.name}" ditambah.`);
+            }}
+            onDeletePlugin={(id) => {
+              setExtState((prev) => ({ ...prev, plugins: prev.plugins.filter((p) => p.id !== id) }));
+              notify('Plugin dipadam.');
+            }}
+            skills={skills}
+            onToggleSkill={(id) => {
+              setExtState((prev) => ({
+                ...prev,
+                skills: prev.skills.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)),
+              }));
+            }}
+            onAddSkill={(sk) => {
+              const newSkill: SkillRecord = {
+                ...sk,
+                id: makeSafeId('skill'),
+                createdAtMs: Date.now(),
+              };
+              setExtState((prev) => ({ ...prev, skills: [newSkill, ...prev.skills] }));
+              notify(`Skill "${newSkill.name}" disimpan.`);
+            }}
+            onDeleteSkill={(id) => {
+              setExtState((prev) => ({ ...prev, skills: prev.skills.filter((s) => s.id !== id) }));
+              notify('Skill dipadam.');
+            }}
+            onUseSkillInChat={(skill) => {
+              setExtState((prev) => ({
+                ...prev,
+                skills: prev.skills.map((s) => (s.id === skill.id ? { ...s, enabled: true } : s)),
+              }));
+              setActiveView('chat');
+              void handleSendMessage(skill.starterPrompt, [], 'chat', {
+                name: skill.name,
+                instruction: skill.instruction,
+              });
+            }}
+            projects={projects}
+            activeProjectId={activeProjectId}
+            conversations={conversations}
+            onSelectActiveProject={(projId, openChat) => {
+              setExtState((prev) => ({ ...prev, activeProjectId: projId }));
+              if (projId) {
+                const target = projects.find((p) => p.id === projId);
+                notify(`Projek "${target?.name || ''}" diaktifkan.`);
+                if (openChat) {
+                  handleNewConversation();
+                  setActiveView('chat');
+                }
+              } else {
+                notify('Projek dinyahaktifkan.');
+              }
+            }}
+            onAddProject={(proj) => {
+              const now = Date.now();
+              const newProj: ProjectRecord = {
+                ...proj,
+                id: makeSafeId('proj'),
+                createdAtMs: now,
+                updatedAtMs: now,
+              };
+              setExtState((prev) => ({
+                ...prev,
+                projects: [newProj, ...prev.projects],
+                activeProjectId: newProj.id,
+              }));
+              notify(`Projek "${newProj.name}" dicipta.`);
+              void addNotification({
+                title: 'Projek Baharu Dicipta',
+                body: `Projek "${newProj.name}" sedia digunakan dalam chat.`,
+                kind: 'project',
+                triggerPush: notificationPrefs.notifyOnProjectEvent,
+              });
+            }}
+            onDeleteProject={(id) => {
+              setExtState((prev) => ({
+                ...prev,
+                projects: prev.projects.filter((p) => p.id !== id),
+                activeProjectId: prev.activeProjectId === id ? null : prev.activeProjectId,
+              }));
+              notify('Projek dipadam.');
+            }}
+            notifications={notifications}
+            notificationPrefs={notificationPrefs}
+            onUpdateNotificationPrefs={(updates: Partial<NotificationPrefs>) => {
+              setExtState((prev) => ({
+                ...prev,
+                notificationPrefs: { ...prev.notificationPrefs, ...updates },
+              }));
+            }}
+            onSendPushText={async (title, body, delaySeconds) => {
+              const dispatch = async () => {
+                const res = await addNotification({
+                  title,
+                  body,
+                  kind: 'push',
+                  triggerPush: true,
+                });
+                notify(
+                  res.pushed
+                    ? `Push Notifikasi dihantar: "${title}"`
+                    : `Notifikasi disimpan dalam app: "${title}"`
+                );
+              };
+              if (delaySeconds > 0) {
+                notify(`Push Notifikasi dijadualkan dalam ${delaySeconds} saat.`);
+                window.setTimeout(() => {
+                  void dispatch();
+                }, delaySeconds * 1000);
+              } else {
+                await dispatch();
+              }
+            }}
+            onMarkAllRead={() => {
+              setExtState((prev) => ({
+                ...prev,
+                notifications: prev.notifications.map((n) => ({ ...n, read: true })),
+              }));
+            }}
+            onClearNotifications={() => {
+              setExtState((prev) => ({ ...prev, notifications: [] }));
+              notify('Sejarah notifikasi dikosongkan.');
+            }}
+            onDeleteNotification={(id) => {
+              setExtState((prev) => ({
+                ...prev,
+                notifications: prev.notifications.filter((n) => n.id !== id),
+              }));
+            }}
+            onNotify={notify}
+          />
+        )}
+
+        {activeView === 'browser' && (
+          <WebBrowserPanel
+            onOpenSidebar={() => setSidebarOpen(true)}
+            preferredLanguage={effectiveLang}
+            onAskAiWithContext={(prompt) => {
+              setActiveView('chat');
+              void handleSendMessage(prompt, []);
+            }}
+            onNotify={notify}
+          />
+        )}
         {activeView === 'studio' && (
           <StudioPanel
             onOpenSidebar={() => setSidebarOpen(true)}
